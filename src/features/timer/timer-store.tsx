@@ -1,0 +1,230 @@
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Easing, cancelAnimation, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
+
+import * as feedback from '@/features/timer/feedback';
+import { askForTimerNotifications, syncTimerToSystem } from '@/features/timer/lock-screen';
+import * as T from '@/features/timer/model';
+import { loadJson, saveJson } from '@/lib/kv';
+
+const DRAFT_KEY = 'timer.draft';
+const RUN_KEY = 'timer.run';
+const TEMPLATES_KEY = 'timer.templates';
+const ACTIVE_TEMPLATE_KEY = 'timer.activeTemplate';
+const KEEP_AWAKE_TAG = 'timer';
+
+function initialRun(): { run: T.Run | null; finished: T.Finished | null } {
+  const saved = loadJson<T.Run>(RUN_KEY);
+  if (!saved) return { run: null, finished: null };
+  const settled = T.settle(saved, Date.now());
+  return settled.finished ? { run: null, finished: settled.finished } : { run: settled.run, finished: null };
+}
+
+function useTimerState() {
+  const [draft, setDraftState] = useState<T.Segment[]>(() => loadJson<T.Segment[]>(DRAFT_KEY) ?? T.defaultChain());
+  const [templates, setTemplatesState] = useState<T.Template[]>(() => loadJson<T.Template[]>(TEMPLATES_KEY) ?? []);
+  const [activeTemplateId, setActiveState] = useState<string | null>(() => loadJson<string>(ACTIVE_TEMPLATE_KEY));
+  const [initial] = useState(initialRun);
+  const [run, setRunState] = useState<T.Run | null>(initial.run);
+  const [finished, setFinished] = useState<T.Finished | null>(initial.finished);
+  const [now, setNow] = useState(() => Date.now());
+
+  /** Remaining share of the current segment, animated smoothly on the UI thread. */
+  const fill = useSharedValue(1);
+  /** Dome bounce when a segment changes. */
+  const bounce = useSharedValue(1);
+
+  const runRef = useRef(run);
+  const lastMinuteRef = useRef<number | null>(null);
+
+  const commitRun = useCallback((next: T.Run | null) => {
+    runRef.current = next;
+    setRunState(next);
+    saveJson(RUN_KEY, next);
+    syncTimerToSystem(next);
+  }, []);
+
+  // A run restored on launch (or one that ended while the app was closed) reaches Android too.
+  useEffect(() => {
+    syncTimerToSystem(runRef.current);
+  }, []);
+
+  const templatesRef = useRef(templates);
+  const activeRef = useRef(activeTemplateId);
+
+  const commitTemplates = useCallback((next: T.Template[]) => {
+    templatesRef.current = next;
+    setTemplatesState(next);
+    saveJson(TEMPLATES_KEY, next);
+  }, []);
+
+  const setActive = useCallback((id: string | null) => {
+    activeRef.current = id;
+    setActiveState(id);
+    saveJson(ACTIVE_TEMPLATE_KEY, id);
+  }, []);
+
+  /** Edits the chain on screen; while a template is open, the edit is saved into it too. */
+  const setDraft = useCallback(
+    (next: T.Segment[]) => {
+      setDraftState(next);
+      saveJson(DRAFT_KEY, next);
+      const active = activeRef.current;
+      if (active) commitTemplates(templatesRef.current.map((t) => (t.id === active ? { ...t, segments: next } : t)));
+    },
+    [commitTemplates],
+  );
+
+  const pop = useCallback(() => {
+    bounce.set(withSequence(withTiming(1.09, { duration: 140 }), withSpring(1, { damping: 7, stiffness: 180 })));
+  }, [bounce]);
+
+  const finish = useCallback(
+    (result: T.Finished) => {
+      commitRun(null);
+      setFinished(result);
+      feedback.chainDone();
+    },
+    [commitRun],
+  );
+
+  // Ticks only while running; the fill animates by itself between ticks.
+  const running = run !== null && run.pausedAt === null;
+  useEffect(() => {
+    if (!running) return;
+    const id = setInterval(() => {
+      const t = Date.now();
+      setNow(t);
+      const currentRun = runRef.current;
+      if (!currentRun) return;
+
+      const settled = T.settle(currentRun, t);
+      if (settled.finished) return finish(settled.finished);
+      if (settled.advanced > 0) {
+        commitRun(settled.run);
+        feedback.segmentDone();
+        pop();
+        return;
+      }
+      const minute = Math.ceil(T.remainingMs(currentRun, t) / 60_000);
+      if (lastMinuteRef.current !== null && minute < lastMinuteRef.current) feedback.minuteTick();
+      lastMinuteRef.current = minute;
+    }, 250);
+    return () => clearInterval(id);
+  }, [running, commitRun, finish, pop]);
+
+  // Restart the fill animation whenever the run changes (start, pause, +1, next segment).
+  useEffect(() => {
+    cancelAnimation(fill);
+    if (!run) {
+      fill.set(1);
+      return;
+    }
+    const t = Date.now();
+    const total = T.segmentMs(T.current(run));
+    const left = T.remainingMs(run, t);
+    fill.set(left / total);
+    if (run.pausedAt === null) fill.set(withTiming(0, { duration: left, easing: Easing.linear }));
+  }, [run, fill]);
+
+  // Keep the screen on while a chain runs, so the countdown stays in view.
+  useEffect(() => {
+    if (!running) return;
+    activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
+    return () => {
+      deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
+    };
+  }, [running]);
+
+  const act = useCallback(
+    (fn: (r: T.Run, t: number) => T.Run) => {
+      const r = runRef.current;
+      if (!r) return;
+      const t = Date.now();
+      feedback.tap();
+      setNow(t);
+      commitRun(fn(r, t));
+    },
+    [commitRun],
+  );
+
+  return {
+    draft,
+    setDraft,
+    templates,
+    activeTemplate: templates.find((t) => t.id === activeTemplateId) ?? null,
+    /** A new template from the chain on screen; it stays open for naming and editing. */
+    createTemplate: () => {
+      const template: T.Template = { id: Math.random().toString(36).slice(2, 10), name: '', segments: draft };
+      commitTemplates([...templatesRef.current, template]);
+      setActive(template.id);
+    },
+    openTemplate: (id: string) => {
+      const template = templatesRef.current.find((t) => t.id === id);
+      if (!template) return;
+      setActive(id);
+      setDraftState(template.segments);
+      saveJson(DRAFT_KEY, template.segments);
+    },
+    /** Stops saving edits into the open template (the chain on screen stays). */
+    closeTemplate: () => setActive(null),
+    renameTemplate: (id: string, name: string) =>
+      commitTemplates(templatesRef.current.map((t) => (t.id === id ? { ...t, name } : t))),
+    deleteTemplate: (id: string) => {
+      commitTemplates(templatesRef.current.filter((t) => t.id !== id));
+      if (activeRef.current === id) setActive(null);
+    },
+    run,
+    finished,
+    now,
+    fill,
+    bounce,
+    /** Starts the draft, or the given segments (which also become the draft). */
+    start: (segments: T.Segment[] = draft) => {
+      if (segments.length === 0) return;
+      if (segments !== draft) setDraft(segments);
+      feedback.tap();
+      askForTimerNotifications();
+      const t = Date.now();
+      lastMinuteRef.current = null;
+      setFinished(null);
+      setNow(t);
+      commitRun(T.start(segments, t));
+    },
+    pause: () => act(T.pause),
+    resume: () => act(T.resume),
+    addMinute: () => act((r) => T.addMinute(r)),
+    skip: () => {
+      const r = runRef.current;
+      if (!r) return;
+      const result = T.skip(r, Date.now());
+      if (result.finished) return finish(result.finished);
+      feedback.tap();
+      setNow(Date.now());
+      commitRun(result.run);
+      pop();
+    },
+    stop: () => {
+      const r = runRef.current;
+      if (!r) return;
+      finish(T.stop(r, Date.now()));
+    },
+    dismissFinished: () => setFinished(null),
+  };
+}
+
+export type TimerApi = ReturnType<typeof useTimerState>;
+
+const TimerContext = createContext<TimerApi | null>(null);
+
+/** One timer for the whole app: the Időzítő tab and the full-screen view show the same run. */
+export function TimerProvider({ children }: { children: ReactNode }) {
+  const timer = useTimerState();
+  return <TimerContext.Provider value={timer}>{children}</TimerContext.Provider>;
+}
+
+export function useTimer(): TimerApi {
+  const timer = useContext(TimerContext);
+  if (!timer) throw new Error('useTimer must be used inside TimerProvider');
+  return timer;
+}

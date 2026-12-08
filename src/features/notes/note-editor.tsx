@@ -1,0 +1,191 @@
+import { router } from 'expo-router';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
+
+import { AppText } from '@/components/app-text';
+import { Colors, MaxContentWidth, Radius, Spacing, Type } from '@/constants/theme';
+import { confirmAction } from '@/lib/confirm';
+
+import { TOOLBAR_SPACE, useBlockEditor } from './block-editor';
+import { noteProgress, type Note } from './model';
+import { NotesStore, getNote, useNote } from './store';
+
+
+export function NoteEditor({ id, focusTitle }: { id: string; focusTitle: boolean }) {
+  const note = useNote(id);
+
+  // A note opened and left untouched disappears instead of cluttering the list.
+  useEffect(() => () => NotesStore.removeIfEmpty(id), [id]);
+
+  if (!note) {
+    return (
+      <View style={styles.missing}>
+        <AppText color="inkMuted">Ez a jegyzet már nincs meg.</AppText>
+      </View>
+    );
+  }
+  return <Editor note={note} focusTitle={focusTitle} />;
+}
+
+function Editor({ note, focusTitle }: { note: Note; focusTitle: boolean }) {
+  const insets = useSafeAreaInsets();
+  const [sorted, setSorted] = useState(false);
+  const progress = noteProgress(note);
+  const editor = useBlockEditor({
+    blocks: note.blocks,
+    read: () => getNote(note.id)?.blocks ?? [],
+    write: (next) => NotesStore.setBlocks(note.id, next),
+    sorted,
+    prune: 'tasks',
+  });
+
+  const remove = () =>
+    confirmAction('Törlöd a jegyzetet?', 'A benne lévő feladatok is törlődnek, és nem lehet visszahozni.', 'Törlés', () => {
+      NotesStore.remove(note.id);
+      router.back();
+    });
+
+  return (
+    <View style={styles.root}>
+      <View style={[styles.header, { paddingTop: insets.top + Spacing.sm }]}>
+        <IconButton label="Vissza" onPress={() => router.back()}>
+          <Path d="M14 5 L7 12 L14 19" stroke={Colors.ink} strokeWidth={2.4} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+        </IconButton>
+        <View style={styles.flex} />
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityState={{ checked: sorted }}
+          onPress={() => setSorted(!sorted)}
+          style={[styles.sortToggle, sorted && styles.sortToggleOn]}>
+          <AppText variant="small" color={sorted ? 'onAccent' : 'ink'}>
+            Fontosság szerint
+          </AppText>
+        </Pressable>
+        <IconButton label="Jegyzet törlése" onPress={remove}>
+          <Path
+            d="M5 7 H19 M10 7 V5 H14 V7 M7 7 L8 19 H16 L17 7"
+            stroke={Colors.inkMuted}
+            strokeWidth={2}
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </IconButton>
+      </View>
+
+      <KeyboardAwareScrollView
+        style={styles.flex}
+        bottomOffset={TOOLBAR_SPACE}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + TOOLBAR_SPACE }]}>
+        <TextInput
+          value={note.title}
+          onChangeText={(title) => NotesStore.setTitle(note.id, title)}
+          placeholder="Cím"
+          placeholderTextColor={Colors.inkMuted}
+          autoFocus={focusTitle}
+          multiline
+          submitBehavior="submit"
+          onSubmitEditing={() => editor.append(note.blocks.at(-1)?.type === 'task' ? 'task' : 'text')}
+          style={[Type.title, styles.title]}
+        />
+        {progress.total > 0 && (
+          <AppText variant="small" color="inkMuted">
+            {progress.done} / {progress.total} kész
+          </AppText>
+        )}
+
+        <View style={styles.blocks}>{editor.list}</View>
+
+        <View style={styles.addRow}>
+          <AddButton label="+ Szöveg" onPress={() => editor.append('text')} />
+          <AddButton label="+ Lista" onPress={() => editor.append('task')} />
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Új sor"
+          onPress={() => editor.append(note.blocks.at(-1)?.type === 'task' ? 'task' : 'text')}
+          style={styles.tail}
+        />
+      </KeyboardAwareScrollView>
+
+      {editor.toolbar}
+    </View>
+  );
+}
+
+function AddButton({ label, onPress }: { label: string; onPress(): void }) {
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}>
+      <AppText variant="small" color="inkMuted">
+        {label}
+      </AppText>
+    </Pressable>
+  );
+}
+
+function IconButton({ label, onPress, children }: { label: string; onPress(): void; children: ReactNode }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={6} style={styles.iconButton}>
+      <Svg width={24} height={24} viewBox="0 0 24 24">
+        {children}
+      </Svg>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: Colors.bg },
+  flex: { flex: 1 },
+  missing: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.bg },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    paddingBottom: Spacing.sm,
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    alignSelf: 'center',
+  },
+  iconButton: {
+    width: 44,
+    height: 44,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sortToggle: {
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.surface,
+    justifyContent: 'center',
+  },
+  sortToggleOn: { backgroundColor: Colors.blue },
+  content: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    alignSelf: 'center',
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.sm,
+    gap: Spacing.sm,
+  },
+  title: { color: Colors.ink, padding: 0 },
+  blocks: { marginTop: Spacing.sm },
+  addRow: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.sm },
+  addButton: {
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    borderColor: Colors.line,
+    justifyContent: 'center',
+  },
+  pressed: { opacity: 0.7 },
+  tail: { minHeight: 160 },
+});

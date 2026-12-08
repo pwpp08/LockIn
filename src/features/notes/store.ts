@@ -1,0 +1,159 @@
+import { useSyncExternalStore } from 'react';
+import { AppState } from 'react-native';
+
+import { formatDayTitle, parseDayKey } from '@/lib/dates';
+import { loadJson, saveJson } from '@/lib/kv';
+
+import { newBlock, newId, type Block, type Note } from './model';
+
+const KEY = 'notes.v1';
+const SAVE_DELAY = 400;
+
+let notes: Note[] = migrate(loadJson<Note[]>(KEY) ?? []);
+const listeners = new Set<() => void>();
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function newDayPage(day: string, blocks: Block[]): Note {
+  const now = Date.now();
+  return { id: newId(), title: formatDayTitle(parseDayKey(day)), blocks, day, createdAt: now, updatedAt: now };
+}
+
+/**
+ * The first build let a task in any note carry a day. Now a day's tasks live on
+ * that day's page, so dated tasks move there and the field goes away.
+ */
+function migrate(saved: Note[]): Note[] {
+  type Legacy = Block & { date?: string | null };
+  const out = saved.map((note) => ({ ...note, blocks: [...note.blocks] }));
+  const pageFor = (day: string) => {
+    let page = out.find((n) => n.day === day);
+    if (!page) {
+      page = newDayPage(day, []);
+      out.push(page);
+    }
+    return page;
+  };
+  for (const note of [...out]) {
+    const keep: Block[] = [];
+    for (const raw of note.blocks as Legacy[]) {
+      const { date, ...block } = raw;
+      if (date && block.type === 'task' && note.day !== date) pageFor(date).blocks.push(block);
+      else keep.push(block);
+    }
+    note.blocks = keep;
+  }
+  return out;
+}
+
+function flush() {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  saveJson(KEY, notes);
+}
+
+// Typing changes the notes on every key, so writes are batched; leaving the app saves at once.
+AppState.addEventListener('change', (state) => {
+  if (state !== 'active') flush();
+});
+
+function commit(next: Note[]) {
+  notes = next;
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(flush, SAVE_DELAY);
+  listeners.forEach((listener) => listener());
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** All notes, newest edit first. Re-renders on any change. */
+export function useNotes(): Note[] {
+  return useSyncExternalStore(subscribe, () => notes, () => notes);
+}
+
+export function getNote(id: string): Note | undefined {
+  return notes.find((n) => n.id === id);
+}
+
+export function getDayPage(day: string): Note | undefined {
+  return notes.find((n) => n.day === day);
+}
+
+export function useNote(id: string): Note | undefined {
+  const all = useNotes();
+  return all.find((n) => n.id === id);
+}
+
+function touch(note: Note, change: Partial<Note>): Note {
+  return { ...note, ...change, updatedAt: Date.now() };
+}
+
+function withNote(id: string, change: (note: Note) => Partial<Note>) {
+  commit(notes.map((n) => (n.id === id ? touch(n, change(n)) : n)));
+}
+
+export const NotesStore = {
+  /** A new note with one empty text line, placed first in the list. */
+  create(): Note {
+    const now = Date.now();
+    const note: Note = { id: newId(), title: '', blocks: [newBlock('text')], day: null, createdAt: now, updatedAt: now };
+    commit([note, ...notes]);
+    return note;
+  },
+
+  /** Jegyzetek list: free notes in the order she dragged them into (day pages keep their place). */
+  reorderFree(ids: string[]) {
+    const free = ids.map((id) => notes.find((n) => n.id === id)).filter((n): n is Note => n !== undefined);
+    commit([...free, ...notes.filter((n) => !ids.includes(n.id))]);
+  },
+
+  remove(id: string) {
+    commit(notes.filter((n) => n.id !== id));
+  },
+
+  /** Leaving a note that was opened but never written in doesn't leave an empty card behind. */
+  removeIfEmpty(id: string) {
+    const note = notes.find((n) => n.id === id);
+    if (note && note.title.trim() === '' && note.blocks.every((b) => b.text.trim() === '')) {
+      commit(notes.filter((n) => n.id !== id));
+    }
+  },
+
+  setTitle(id: string, title: string) {
+    withNote(id, () => ({ title }));
+  },
+
+  setBlocks(id: string, blocks: Block[]) {
+    withNote(id, () => ({ blocks }));
+  },
+
+  updateBlock(noteId: string, blockId: string, change: Partial<Block>) {
+    withNote(noteId, (n) => ({ blocks: n.blocks.map((b) => (b.id === blockId ? { ...b, ...change } : b)) }));
+  },
+
+  toggleTask(noteId: string, blockId: string) {
+    withNote(noteId, (n) => ({ blocks: n.blocks.map((b) => (b.id === blockId ? { ...b, done: !b.done } : b)) }));
+  },
+
+  /** Replaces a day page's lines, creating the page on its first line. */
+  setDayBlocks(day: string, blocks: Block[]) {
+    const page = notes.find((n) => n.day === day);
+    if (page) withNote(page.id, () => ({ blocks }));
+    else commit([newDayPage(day, blocks), ...notes]);
+  },
+
+  /** "Áthozás mára": unticked tasks leave their old pages and go to the end of `day`'s page. */
+  moveTasksToDay(refs: { noteId: string; blockId: string }[], day: string) {
+    const ids = new Set(refs.map((r) => r.blockId));
+    const moved = notes.flatMap((n) => n.blocks.filter((b) => ids.has(b.id)));
+    let next = notes.map((n) => (n.blocks.some((b) => ids.has(b.id)) ? touch(n, { blocks: n.blocks.filter((b) => !ids.has(b.id)) }) : n));
+    const page = next.find((n) => n.day === day);
+    if (page) next = next.map((n) => (n === page ? touch(n, { blocks: [...n.blocks.filter((b) => b.text.trim() !== ''), ...moved] }) : n));
+    else next = [newDayPage(day, moved), ...next];
+    commit(next);
+  },
+};
