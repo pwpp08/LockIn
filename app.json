@@ -2,7 +2,7 @@
   "expo": {
     "name": "LockIn",
     "slug": "study-app",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "tanulas",
@@ -19,7 +19,8 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "app.studyapp"
+      "package": "app.studyapp",
+      "versionCode": 2
     },
     "web": {
       "output": "single",
@@ -36,7 +37,8 @@
         }
       ],
       "expo-sqlite",
-      "./plugins/with-modern-cmake"
+      "./plugins/with-modern-cmake",
+      "./plugins/with-release-signing"
     ],
     "experiments": {
       "typedRoutes": true,

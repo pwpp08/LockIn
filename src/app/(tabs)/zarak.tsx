@@ -228,7 +228,7 @@ function RuleCard({ state }: { state: RuleState }) {
       accessibilityHint={locking ? 'Zárolás alatt nem szerkeszthető' : 'Szerkesztés'}
       disabled={locking}
       onPress={() => router.push({ pathname: '/zar/[id]', params: { id: rule.id } })}
-      style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
+      style={({ pressed }) => [styles.card, styles.ruleCard, pressed && styles.pressed]}>
       <View style={styles.row}>
         <View style={styles.flex}>
           <AppText variant="heading" numberOfLines={1}>
@@ -249,18 +249,15 @@ function RuleCard({ state }: { state: RuleState }) {
           accessibilityLabel={`${rule.name || ruleAppsLabel(rule)} bekapcsolva`}
         />
       </View>
-      <AppText color="inkMuted">{ruleModeLabel(rule)}</AppText>
       <View style={styles.row}>
         <View style={[styles.badge, locking && styles.badgeLocked]}>
           <AppText variant="small" color={locking ? 'onAccent' : 'ink'}>
             {status}
           </AppText>
         </View>
-        {locking && (
-          <AppText variant="small" color="inkMuted" style={styles.flex}>
-            Zárolás alatt nem szerkeszthető
-          </AppText>
-        )}
+        <AppText variant="small" color="inkMuted" style={styles.flex} numberOfLines={2}>
+          {locking ? 'Zárolás alatt nem szerkeszthető' : ruleModeLabel(rule)}
+        </AppText>
       </View>
     </Pressable>
   );
@@ -290,6 +287,7 @@ function countThisWeek(log: number[]): number {
 
 const styles = StyleSheet.create({
   card: { backgroundColor: Colors.surface, borderRadius: Radius.card, padding: Spacing.lg, gap: Spacing.md },
+  ruleCard: { padding: Spacing.md + 4, gap: Spacing.sm },
   pressed: { opacity: 0.8 },
   list: { gap: Spacing.sm + 4 },
   row: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },

@@ -1,18 +1,19 @@
 import { router } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
-import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import { KeyboardAwareScrollView, useKeyboardState } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { AppText } from '@/components/app-text';
 import { Colors, MaxContentWidth, Radius, Spacing, Type } from '@/constants/theme';
+import { closeSwipedRowOutside } from '@/components/swipe-to-delete';
 import { confirmAction } from '@/lib/confirm';
+import { useCenteredBottomOffset } from '@/lib/keyboard';
 
 import { TOOLBAR_SPACE, useBlockEditor } from './block-editor';
 import { noteProgress, type Note } from './model';
 import { NotesStore, getNote, useNote } from './store';
-
 
 export function NoteEditor({ id, focusTitle }: { id: string; focusTitle: boolean }) {
   const note = useNote(id);
@@ -40,7 +41,12 @@ function Editor({ note, focusTitle }: { note: Note; focusTitle: boolean }) {
     write: (next) => NotesStore.setBlocks(note.id, next),
     sorted,
     prune: 'tasks',
+    background: Colors.bg,
+    noteId: () => note.id,
+    day: note.day,
   });
+  const bottomOffset = useCenteredBottomOffset(TOOLBAR_SPACE);
+  const typing = useKeyboardState((state) => state.isVisible);
 
   const remove = () =>
     confirmAction('Törlöd a jegyzetet?', 'A benne lévő feladatok is törlődnek, és nem lehet visszahozni.', 'Törlés', () => {
@@ -49,7 +55,13 @@ function Editor({ note, focusTitle }: { note: Note; focusTitle: boolean }) {
     });
 
   return (
-    <View style={styles.root}>
+    <View
+      style={styles.root}
+      // Sees every touch start without taking it, to slide an open swiped line back.
+      onStartShouldSetResponderCapture={(e) => {
+        closeSwipedRowOutside(e.nativeEvent.pageX, e.nativeEvent.pageY);
+        return false;
+      }}>
       <View style={[styles.header, { paddingTop: insets.top + Spacing.sm }]}>
         <IconButton label="Vissza" onPress={() => router.back()}>
           <Path d="M14 5 L7 12 L14 19" stroke={Colors.ink} strokeWidth={2.4} fill="none" strokeLinecap="round" strokeLinejoin="round" />
@@ -78,9 +90,9 @@ function Editor({ note, focusTitle }: { note: Note; focusTitle: boolean }) {
 
       <KeyboardAwareScrollView
         style={styles.flex}
-        bottomOffset={TOOLBAR_SPACE}
+        bottomOffset={bottomOffset}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + TOOLBAR_SPACE }]}>
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + (typing ? bottomOffset : TOOLBAR_SPACE) }]}>
         <TextInput
           value={note.title}
           onChangeText={(title) => NotesStore.setTitle(note.id, title)}
@@ -112,7 +124,7 @@ function Editor({ note, focusTitle }: { note: Note; focusTitle: boolean }) {
         />
       </KeyboardAwareScrollView>
 
-      {editor.toolbar}
+      {editor.overlay}
     </View>
   );
 }

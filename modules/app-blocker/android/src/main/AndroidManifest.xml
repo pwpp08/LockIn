@@ -7,6 +7,12 @@
   <!-- The running timer's countdown notification (lock screen, and Live Update on Android 16). -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+  <!-- The timer rings and vibrates right when a segment ends, even in deep sleep. -->
+  <uses-permission android:name="android.permission.VIBRATE" />
+  <!-- Updates: hands a newer APK from GitHub to the system installer. -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+  <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 
   <application>
     <service
@@ -31,6 +37,16 @@
         <action android:name="android.service.notification.NotificationListenerService" />
       </intent-filter>
     </service>
+
+    <provider
+      android:name="app.studyapp.blocker.UpdateFileProvider"
+      android:authorities="${applicationId}.updates"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/lockin_update_paths" />
+    </provider>
+
+    <receiver android:name="app.studyapp.blocker.TimerAlarmReceiver" android:exported="false" />
 
     <activity
       android:name="app.studyapp.blocker.BlockedActivity"

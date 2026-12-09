@@ -33,10 +33,6 @@ export default function NotesScreen() {
         </AppText>
         {notes.length > 0 && <PillButton label="+ Új" onPress={create} style={styles.newButton} />}
       </View>
-      <AppText color="inkMuted" style={styles.intro}>
-        Tanuláshoz, ötletekhez, bármihez. Az itteni listák nem zárnak semmit: ami ma meg kell legyen, azt a Ma fülre
-        írd.
-      </AppText>
 
       {notes.length === 0 ? (
         <DomeCard mood="awake" accessory="glasses" look={-0.6} size={0.5}>
@@ -120,7 +116,6 @@ function NoteCard({ note, handle }: { note: Note; handle: ReactNode }) {
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
   flex: { flex: 1 },
-  intro: { marginTop: -Spacing.sm },
   newButton: { minHeight: 44, paddingHorizontal: Spacing.md + 4 },
   emptyButton: { marginTop: Spacing.sm, alignSelf: 'flex-start' },
   handleSlot: {

@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import { formatDayTitle, parseDayKey } from '@/lib/dates';
 import { loadJson, saveJson } from '@/lib/kv';
 
-import { newBlock, newId, type Block, type Note } from './model';
+import { groupRange, indentOf, newBlock, newId, normalizeIndents, toggleDone, type Block, type Note } from './model';
 
 const KEY = 'notes.v1';
 const SAVE_DELAY = 400;
@@ -136,7 +136,26 @@ export const NotesStore = {
   },
 
   toggleTask(noteId: string, blockId: string) {
-    withNote(noteId, (n) => ({ blocks: n.blocks.map((b) => (b.id === blockId ? { ...b, done: !b.done } : b)) }));
+    withNote(noteId, (n) => ({ blocks: toggleDone(n.blocks, blockId) }));
+  },
+
+  /**
+   * Reschedules a line: it leaves its note or day page (a task takes its subtasks)
+   * and goes to the end of `day`'s page.
+   */
+  moveGroupToDay(fromNoteId: string, blockId: string, day: string) {
+    const from = notes.find((n) => n.id === fromNoteId);
+    if (!from || from.day === day) return;
+    const index = from.blocks.findIndex((b) => b.id === blockId);
+    if (index < 0) return;
+    const [start, end] = groupRange(from.blocks, index);
+    const group = from.blocks.slice(start, end).map((b, i) => (i === 0 && b.indent ? { ...b, indent: 0 } : b));
+    const left = normalizeIndents([...from.blocks.slice(0, start), ...from.blocks.slice(end)]);
+    let next = notes.map((n) => (n.id === from.id ? touch(n, { blocks: left }) : n));
+    const page = next.find((n) => n.day === day);
+    if (page) next = next.map((n) => (n === page ? touch(n, { blocks: [...n.blocks.filter((b) => b.text.trim() !== ''), ...group] }) : n));
+    else next = [newDayPage(day, group), ...next];
+    commit(next);
   },
 
   /** Replaces a day page's lines, creating the page on its first line. */
@@ -149,8 +168,21 @@ export const NotesStore = {
   /** "Áthozás mára": unticked tasks leave their old pages and go to the end of `day`'s page. */
   moveTasksToDay(refs: { noteId: string; blockId: string }[], day: string) {
     const ids = new Set(refs.map((r) => r.blockId));
-    const moved = notes.flatMap((n) => n.blocks.filter((b) => ids.has(b.id)));
-    let next = notes.map((n) => (n.blocks.some((b) => ids.has(b.id)) ? touch(n, { blocks: n.blocks.filter((b) => !ids.has(b.id)) }) : n));
+    // A subtask whose task stays behind (ticked) arrives as a task of its own.
+    const moved = notes.flatMap((n) =>
+      n.blocks
+        .filter((b) => ids.has(b.id))
+        .map((b) => {
+          if (indentOf(b) === 0) return b;
+          const i = n.blocks.indexOf(b);
+          let parent = i - 1;
+          while (parent >= 0 && indentOf(n.blocks[parent]) > 0) parent--;
+          return parent >= 0 && ids.has(n.blocks[parent].id) ? b : { ...b, indent: 0 };
+        }),
+    );
+    let next = notes.map((n) =>
+      n.blocks.some((b) => ids.has(b.id)) ? touch(n, { blocks: normalizeIndents(n.blocks.filter((b) => !ids.has(b.id))) }) : n,
+    );
     const page = next.find((n) => n.day === day);
     if (page) next = next.map((n) => (n === page ? touch(n, { blocks: [...n.blocks.filter((b) => b.text.trim() !== ''), ...moved] }) : n));
     else next = [newDayPage(day, moved), ...next];

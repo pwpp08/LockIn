@@ -1,11 +1,33 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, AppState, Platform, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
+
+import AppBlocker from '@modules/app-blocker';
 
 import { AppText } from '@/components/app-text';
 import { PillButton } from '@/components/pill-button';
 import { Screen } from '@/components/screen';
 import { Colors, Radius, Spacing, Type } from '@/constants/theme';
+import { Chip } from '@/features/notes/block-editor';
+import {
+  SOUND_LABEL,
+  VIBRATION_LABEL,
+  setAlert,
+  testAlert,
+  useAlertSettings,
+  type AlertSound,
+  type AlertVibration,
+} from '@/features/timer/alerts';
+import { KIND_LABEL, type SegmentKind } from '@/features/timer/model';
+import {
+  canSelfUpdate,
+  checkForUpdate,
+  currentVersion,
+  installRelease,
+  setAutoUpdate,
+  useAutoUpdate,
+  useUpdateState,
+} from '@/features/update/updater';
 import { useAuth } from '@/lib/auth';
 
 export default function SettingsScreen() {
@@ -21,8 +43,115 @@ export default function SettingsScreen() {
           </AppText>
         </Pressable>
       </View>
+      {Platform.OS === 'android' && AppBlocker && <AlertsCard />}
+      {canSelfUpdate && <UpdateCard />}
       <SyncCard />
     </Screen>
+  );
+}
+
+const SOUNDS: AlertSound[] = ['none', 'chime', 'alarm'];
+const VIBRATIONS: AlertVibration[] = ['off', 'short', 'long'];
+
+/** What the phone does when a study or break segment's time is up. */
+function AlertsCard() {
+  const alerts = useAlertSettings();
+  return (
+    <View style={styles.card}>
+      <AppText variant="heading">Időzítő jelzése</AppText>
+      <AppText variant="small" color="inkMuted">
+        Ez szól, amikor letelik egy kör, akkor is, ha a telefon le van zárva. Az Ébresztő néma módban is szól.
+      </AppText>
+      {(['study', 'break'] as SegmentKind[]).map((kind) => (
+        <View key={kind} style={[styles.group, styles.divided]}>
+          <View style={styles.row}>
+            <AppText variant="bodyStrong" style={styles.flex}>
+              {KIND_LABEL[kind]} vége
+            </AppText>
+            <Pressable accessibilityRole="button" onPress={() => testAlert(kind)} hitSlop={6} style={styles.smallButton}>
+              <AppText variant="small">Kipróbálás</AppText>
+            </Pressable>
+          </View>
+          <View style={styles.row}>
+            <AppText variant="small" color="inkMuted" style={styles.label}>
+              Hang
+            </AppText>
+            {SOUNDS.map((sound) => (
+              <Chip key={sound} label={SOUND_LABEL[sound]} active={alerts[kind].sound === sound} onPress={() => setAlert(kind, { sound })} />
+            ))}
+          </View>
+          <View style={styles.row}>
+            <AppText variant="small" color="inkMuted" style={styles.label}>
+              Rezgés
+            </AppText>
+            {VIBRATIONS.map((vibrate) => (
+              <Chip
+                key={vibrate}
+                label={VIBRATION_LABEL[vibrate]}
+                active={alerts[kind].vibrate === vibrate}
+                onPress={() => setAlert(kind, { vibrate })}
+              />
+            ))}
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** Newer versions come from GitHub; the phone downloads and installs them. */
+function UpdateCard() {
+  const state = useUpdateState();
+  const auto = useAutoUpdate();
+
+  // Back from "Install unknown apps": carry on with the install if it's now allowed.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active' && state.kind === 'permission' && AppBlocker?.canInstallPackages()) installRelease(state.release);
+    });
+    return () => sub.remove();
+  }, [state]);
+
+  const busy = state.kind === 'checking' || state.kind === 'downloading';
+  let status = `Jelenlegi verzió: ${currentVersion()}`;
+  if (state.kind === 'checking') status = 'Keresés…';
+  if (state.kind === 'latest') status = `A legfrissebb verzió van fent (${currentVersion()}).`;
+  if (state.kind === 'available') status = `Új verzió: ${state.release.version} (most: ${currentVersion()})`;
+  if (state.kind === 'downloading') status = `Letöltés… ${Math.round(state.progress * 100)}%`;
+  if (state.kind === 'permission') status = 'Engedélyezd: „Ismeretlen alkalmazások telepítése” → LockIn, aztán gyere vissza.';
+  if (state.kind === 'installing') status = 'Telepítés: kövesd az Android ablakát.';
+  if (state.kind === 'error') status = `Nem sikerült: ${state.message}`;
+
+  return (
+    <View style={styles.card}>
+      <AppText variant="heading">Frissítés</AppText>
+      <AppText color={state.kind === 'error' ? 'danger' : 'inkMuted'}>{status}</AppText>
+      {state.kind === 'downloading' && (
+        <View style={styles.track}>
+          <View style={[styles.bar, { width: `${state.progress * 100}%` }]} />
+        </View>
+      )}
+      {state.kind === 'available' || state.kind === 'permission' ? (
+        <PillButton label="Letöltés és telepítés" onPress={() => installRelease(state.release)} />
+      ) : (
+        <PillButton label="Frissítés keresése" kind="outline" disabled={busy} onPress={() => checkForUpdate()} />
+      )}
+      <View style={[styles.row, styles.divided]}>
+        <View style={styles.flex}>
+          <AppText variant="bodyStrong">Automatikus keresés</AppText>
+          <AppText variant="small" color="inkMuted">
+            Induláskor szól, ha van új verzió.
+          </AppText>
+        </View>
+        <Switch
+          value={auto}
+          onValueChange={setAutoUpdate}
+          trackColor={{ true: Colors.blue, false: Colors.surfaceHigh }}
+          thumbColor={Colors.ink}
+          accessibilityLabel="Automatikus frissítéskeresés"
+        />
+      </View>
+    </View>
   );
 }
 
@@ -112,6 +241,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  flex: { flex: 1 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  group: { gap: Spacing.sm },
+  divided: { borderTopWidth: 1, borderTopColor: Colors.line, paddingTop: Spacing.md },
+  label: { width: 52 },
+  smallButton: {
+    height: 32,
+    paddingHorizontal: 12,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.surfaceHigh,
+    justifyContent: 'center',
+  },
+  track: { height: 8, borderRadius: 4, backgroundColor: Colors.surfaceHigh, overflow: 'hidden' },
+  bar: { height: 8, borderRadius: 4, backgroundColor: Colors.blue },
   card: { backgroundColor: Colors.surface, borderRadius: Radius.card, padding: Spacing.lg, gap: Spacing.md },
   input: {
     ...Type.body,

@@ -9,19 +9,23 @@ import {
   Inter_700Bold,
 } from '@expo-google-fonts/inter';
 import { useFonts } from 'expo-font';
-import { Stack } from 'expo-router';
+import { Stack, router } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
+import { AppState } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 
 import { ConfirmHost } from '@/components/confirm-host';
 import { Colors } from '@/constants/theme';
 import { useLockSync } from '@/features/locks/sync';
+import { stopAlert } from '@/features/timer/alerts';
 import { useTimerOverLockScreen } from '@/features/timer/lock-screen';
 import { TimerProvider, useTimer } from '@/features/timer/timer-store';
+import { autoCheck, installRelease } from '@/features/update/updater';
 import { AuthProvider } from '@/lib/auth';
+import { confirmAction } from '@/lib/confirm';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -48,6 +52,7 @@ export default function RootLayout() {
       <AuthProvider>
         <TimerProvider>
           <LockSync />
+          <UpdateCheck />
           <TimerOverLockScreen />
           <ConfirmHost />
           <StatusBar style="light" />
@@ -59,6 +64,8 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="jegyzet/[id]" />
             <Stack.Screen name="zar/[id]" />
+            <Stack.Screen name="naptar" />
+            <Stack.Screen name="nap/[day]" />
             <Stack.Screen name="beallitasok" options={{ presentation: 'modal' }} />
             <Stack.Screen name="fokusz" options={{ presentation: 'fullScreenModal', animation: 'fade' }} />
           </Stack>
@@ -73,6 +80,32 @@ export default function RootLayout() {
 function TimerOverLockScreen() {
   const timer = useTimer();
   useTimerOverLockScreen(timer.run !== null);
+  // Opening the app (over the lock screen too) silences a ringing end-of-segment alert.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => state === 'active' && stopAlert());
+    return () => sub.remove();
+  }, []);
+  return null;
+}
+
+/** A new version on GitHub: offer it once on launch (Beállítások has the details). */
+function UpdateCheck() {
+  useEffect(() => {
+    const id = setTimeout(async () => {
+      const release = await autoCheck();
+      if (!release) return;
+      confirmAction(
+        `Új verzió: ${release.version}`,
+        'Elérhető a LockIn új verziója. Letöltöd és telepíted most? Az adataid megmaradnak.',
+        'Frissítés',
+        () => {
+          router.push('/beallitasok');
+          installRelease(release);
+        },
+      );
+    }, 3000);
+    return () => clearTimeout(id);
+  }, []);
   return null;
 }
 

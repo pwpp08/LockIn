@@ -13,6 +13,10 @@ export type Block = {
   text: string;
   done: boolean;
   importance: Importance;
+  /** 1 for a subtask (a task pulled in under the task above it); missing on older lines. */
+  indent?: number;
+  /** Category colour key (see categories.ts); missing or null for none. */
+  color?: string | null;
 };
 
 export type Note = {
@@ -44,6 +48,72 @@ export function newBlock(type: BlockType, from?: Partial<Block>): Block {
 
 export function isTask(block: Block): boolean {
   return block.type === 'task';
+}
+
+export const indentOf = (block: Block) => (block.type === 'task' ? (block.indent ?? 0) : 0);
+
+/** A task and the subtasks right under it: [start, end) in `blocks`. A subtask alone is its own group. */
+export function groupRange(blocks: Block[], index: number): [number, number] {
+  const block = blocks[index];
+  if (!block || indentOf(block) > 0) return [index, index + 1];
+  let end = index + 1;
+  while (end < blocks.length && indentOf(blocks[end]) > 0) end++;
+  return [index, end];
+}
+
+/** Only a task right below another task can become its subtask. */
+export function canIndent(blocks: Block[], index: number): boolean {
+  return isTask(blocks[index]) && index > 0 && isTask(blocks[index - 1]);
+}
+
+/** A subtask must sit under a task: anything else is pulled back out. */
+export function normalizeIndents(blocks: Block[]): Block[] {
+  let changed = false;
+  const out = blocks.map((block, i) => {
+    if (!block.indent) return block;
+    if (block.type === 'task' && i > 0 && isTask(blocks[i - 1])) return block;
+    changed = true;
+    return { ...block, indent: 0 };
+  });
+  return changed ? out : blocks;
+}
+
+/** Moves one line (a task takes its subtasks along) from `from` to sit at `to` in the list without it. */
+export function moveGroup(blocks: Block[], from: number, to: number): Block[] {
+  const [start, end] = groupRange(blocks, from);
+  const group = blocks.slice(start, end);
+  const rest = [...blocks.slice(0, start), ...blocks.slice(end)];
+  // `to` counts single rows of the original list; map it onto the list without the group.
+  const target = Math.max(0, Math.min(rest.length, to > from ? Math.max(start, to - (end - start - 1)) : to));
+  // Dropped inside another task's subtasks: land after that whole group instead.
+  let at = target;
+  if (indentOf(group[0]) === 0) while (at < rest.length && at > 0 && indentOf(rest[at]) > 0) at++;
+  return normalizeIndents([...rest.slice(0, at), ...group, ...rest.slice(at)]);
+}
+
+/**
+ * Ticking a task ticks its subtasks with it; ticking the last open subtask ticks
+ * the task, and unticking one opens the task again.
+ */
+export function toggleDone(blocks: Block[], id: string): Block[] {
+  const index = blocks.findIndex((b) => b.id === id);
+  if (index < 0) return blocks;
+  const done = !blocks[index].done;
+  const out = [...blocks];
+  if (indentOf(out[index]) === 0) {
+    const [start, end] = groupRange(out, index);
+    for (let i = start; i < end; i++) out[i] = { ...out[i], done };
+    return out;
+  }
+  out[index] = { ...out[index], done };
+  let parent = index - 1;
+  while (parent >= 0 && indentOf(out[parent]) > 0) parent--;
+  if (parent >= 0 && isTask(out[parent])) {
+    const [start, end] = groupRange(out, parent);
+    const allDone = out.slice(start + 1, end).every((b) => b.done);
+    out[parent] = { ...out[parent], done: allDone };
+  }
+  return out;
 }
 
 /**

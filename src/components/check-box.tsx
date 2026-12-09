@@ -9,10 +9,12 @@ type Props = {
   onToggle(): void;
   label: string;
   size?: number;
+  /** Category colour: the outline, and the fill once ticked. */
+  color?: string;
 };
 
 /** Rounded square; ticked it turns olive ("done") with a dark check. */
-export function CheckBox({ checked, onToggle, label, size = 26 }: Props) {
+export function CheckBox({ checked, onToggle, label, size = 26, color }: Props) {
   return (
     <Pressable
       accessibilityRole="checkbox"
@@ -26,7 +28,9 @@ export function CheckBox({ checked, onToggle, label, size = 26 }: Props) {
       style={({ pressed }) => [
         styles.box,
         { width: size, height: size, borderRadius: size * 0.32 },
+        color !== undefined && { borderColor: color },
         checked && styles.checked,
+        checked && color !== undefined && { backgroundColor: color, borderColor: color },
         pressed && styles.pressed,
       ]}>
       {checked && (

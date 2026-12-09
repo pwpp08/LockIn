@@ -49,7 +49,7 @@ export const Fonts = {
 } as const;
 
 export const Type = {
-  display: { fontFamily: Fonts.display, fontSize: 56, lineHeight: 56 * 0.95, letterSpacing: -1.1 },
+  display: { fontFamily: Fonts.display, fontSize: 44, lineHeight: 44 * 0.98, letterSpacing: -0.9 },
   title: { fontFamily: Fonts.display, fontSize: 32, lineHeight: 32 * 1.05, letterSpacing: -0.6 },
   heading: { fontFamily: Fonts.displayBold, fontSize: 22, lineHeight: 26, letterSpacing: -0.3 },
   body: { fontFamily: Fonts.body, fontSize: 16, lineHeight: 16 * 1.45 },

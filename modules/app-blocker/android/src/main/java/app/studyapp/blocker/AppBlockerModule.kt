@@ -10,9 +10,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.content.FileProvider
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.Collator
 import java.util.Locale
 
@@ -26,7 +31,7 @@ class AppBlockerModule : Module() {
     Name("AppBlocker")
 
     // The screen went dark: the app shows its full-screen timer, ready for when the phone wakes.
-    Events("onScreenOff")
+    Events("onScreenOff", "onUpdateProgress")
 
     OnCreate {
       val ctx = appContext.reactContext ?: return@OnCreate
@@ -134,6 +139,83 @@ class AppBlockerModule : Module() {
       TimerState.set(context, json)
       TimerNotifier.update(context)
       applyShowWhenLocked()
+    }
+
+    // What rings and vibrates when a study or break segment is up: { study: { sound, vibrate }, break: {...} }.
+    Function("setAlertSettings") { json: String -> TimerAlert.setSettings(context, json) }
+
+    Function("testAlert") { kind: String -> TimerAlert.play(context, kind) }
+
+    Function("stopAlert") { TimerAlert.stop() }
+
+    // --- Updates: the APK of a newer GitHub release, downloaded and handed to Android's installer.
+
+    Function("getAppVersion") {
+      val info = context.packageManager.getPackageInfo(context.packageName, 0)
+      val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+      mapOf("name" to (info.versionName ?: "0"), "code" to code.toDouble())
+    }
+
+    Function("canInstallPackages") {
+      Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
+    }
+
+    // "Install unknown apps" for LockIn: Android asks once before an app may install updates.
+    Function("openInstallPermissionSettings") {
+      startSettings(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
+    }
+
+    AsyncFunction("downloadUpdate") { url: String, promise: Promise ->
+      val ctx = context
+      Thread {
+        try {
+          val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
+          val file = File(dir, "lockin-update.apk")
+          var conn = URL(url).openConnection() as HttpURLConnection
+          // GitHub answers with a redirect to its file storage.
+          var hops = 0
+          while (conn.responseCode in 300..399 && hops < 5) {
+            val next = conn.getHeaderField("Location")
+            conn.disconnect()
+            conn = URL(next).openConnection() as HttpURLConnection
+            hops++
+          }
+          if (conn.responseCode != 200) throw Exception("HTTP ${conn.responseCode}")
+          val total = conn.contentLengthLong
+          var read = 0L
+          var lastSent = -1
+          conn.inputStream.use { input ->
+            file.outputStream().use { output ->
+              val buffer = ByteArray(64 * 1024)
+              while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                output.write(buffer, 0, n)
+                read += n
+                if (total > 0) {
+                  val pct = (read * 100 / total).toInt()
+                  if (pct != lastSent) {
+                    lastSent = pct
+                    sendEvent("onUpdateProgress", mapOf("progress" to pct / 100.0))
+                  }
+                }
+              }
+            }
+          }
+          conn.disconnect()
+          promise.resolve(file.absolutePath)
+        } catch (e: Exception) {
+          promise.reject("ERR_UPDATE_DOWNLOAD", e.message ?: "Letöltési hiba", e)
+        }
+      }.start()
+    }
+
+    Function("installUpdate") { path: String ->
+      val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", File(path))
+      val install = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, "application/vnd.android.package-archive")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(install)
     }
 
     Function("getEmergencyLog") { BlockerStore.emergencyLog(context).map { it.toDouble() } }

@@ -35,6 +35,22 @@ type AppBlockerNative = {
   requestUnlock(): void;
   /** Fires when the screen turns off. */
   addListener(event: 'onScreenOff', listener: () => void): { remove(): void };
+  /** Download progress of an update, 0 … 1. */
+  addListener(event: 'onUpdateProgress', listener: (e: { progress: number }) => void): { remove(): void };
+  getAppVersion(): { name: string; code: number };
+  /** Whether Android lets LockIn install APKs ("Install unknown apps"). */
+  canInstallPackages(): boolean;
+  openInstallPermissionSettings(): void;
+  /** Downloads an APK to the app's cache; resolves with its path. */
+  downloadUpdate(url: string): Promise<string>;
+  /** Opens Android's installer for a downloaded APK. */
+  installUpdate(path: string): void;
+  /** What rings and vibrates when a segment ends: { study: { sound, vibrate }, break: { sound, vibrate } }. */
+  setAlertSettings(json: string): void;
+  /** Plays the end-of-segment alert for 'study' or 'break' now, to try it out. */
+  testAlert(kind: 'study' | 'break'): void;
+  /** Silences a ringing alert. */
+  stopAlert(): void;
   /** Times (ms since epoch) of emergency unlocks in the last 30 days. */
   getEmergencyLog(): number[];
 };

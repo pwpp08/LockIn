@@ -4,7 +4,6 @@ import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native
 import Svg, { Path } from 'react-native-svg';
 
 import { AppText } from '@/components/app-text';
-import { DomeCard } from '@/components/dome-card';
 import { PillButton } from '@/components/pill-button';
 import { SortableList } from '@/components/sortable-list';
 import { SwipeToDelete, closeSwipedRow } from '@/components/swipe-to-delete';
@@ -48,15 +47,6 @@ export function TimerBuilder({ timer }: { timer: TimerApi }) {
     <>
       <AppText variant="display">Időzítő</AppText>
 
-      {templates.length === 0 && (
-        <DomeCard accessory="gradcap" size={0.5}>
-          <AppText variant="heading">Rakd össze a köreidet</AppText>
-          <AppText color="inkMuted">
-            Egymás után fut le mind, nem kell újraindítani. Nevezd el őket, és mentsd el sablonként, amit gyakran
-            használsz.
-          </AppText>
-        </DomeCard>
-      )}
 
       <View style={styles.card}>
         {activeTemplate && (
@@ -122,11 +112,6 @@ export function TimerBuilder({ timer }: { timer: TimerApi }) {
             </SwipeToDelete>
           )}
         />
-        {draft.length > 0 && (
-          <AppText variant="small" color="inkMuted" style={styles.swipeHint}>
-            Nevezd el a köröket, például „Matek”. A pöttyökkel átrendezheted, oldalra húzva törölheted.
-          </AppText>
-        )}
         <View style={styles.addRow}>
           <PillButton label="+ Tanulás" kind="outline" style={styles.flex} onPress={() => setDraft([...draft, newSegment('study')])} />
           <PillButton label="+ Szünet" kind="outline" style={styles.flex} onPress={() => setDraft([...draft, newSegment('break')])} />
@@ -265,7 +250,6 @@ const styles = StyleSheet.create({
   templateName: { flex: 1, color: Colors.ink, padding: 0 },
   iconButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   emptyHint: { padding: Spacing.sm },
-  swipeHint: { textAlign: 'center', paddingVertical: 2 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

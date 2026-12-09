@@ -5,9 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -16,21 +13,17 @@ import java.util.Locale
  * The ongoing countdown notification of a running chain. It shows on the lock
  * screen, and on Android 16 it asks to be a Live Update (One UI's Now Bar). The
  * countdown itself is drawn by the system, so it stays live while the app sleeps;
- * at each segment's end it is re-posted for the next one.
+ * at each segment's end TimerAlarm rings and re-posts it for the next one.
  */
 internal object TimerNotifier {
   private const val CHANNEL = "timer"
   private const val ID = 4711
-  private val handler = Handler(Looper.getMainLooper())
-  private var appContext: Context? = null
-  private val nextSegment = Runnable { appContext?.let { update(it) } }
 
   fun update(context: Context) {
     val ctx = context.applicationContext
-    appContext = ctx
-    handler.removeCallbacks(nextSegment)
     val manager = ctx.getSystemService(NotificationManager::class.java)
     val snap = TimerState.snapshot(ctx)
+    TimerAlarm.schedule(ctx, snap)
     if (snap == null) {
       manager.cancel(ID)
       return
@@ -68,7 +61,6 @@ internal object TimerNotifier {
     } catch (_: SecurityException) {
       // Notifications not allowed: the lock-screen view still works.
     }
-    if (!snap.paused) handler.postDelayed(nextSegment, snap.remainingMs + 300)
   }
 
   private fun ensureChannel(manager: NotificationManager) {

@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react';
 import { Platform, ScrollView, StyleSheet, View } from 'react-native';
-import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
+import { KeyboardAwareScrollView, useKeyboardState } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { closeSwipedRowOutside } from '@/components/swipe-to-delete';
 import { Colors, MaxContentWidth, Spacing, TabBarSpace } from '@/constants/theme';
+import { useCenteredBottomOffset } from '@/lib/keyboard';
 
 type Props = {
   children: ReactNode;
@@ -14,7 +15,7 @@ type Props = {
   fill?: boolean;
   /** Drawn over the scroll view, e.g. a toolbar that rides on the keyboard. */
   overlay?: ReactNode;
-  /** Extra space kept between a focused field and the keyboard (for that toolbar). */
+  /** Height of a bar riding on the keyboard (that toolbar); the focused line is centred above it. */
   keyboardOffset?: number;
 };
 
@@ -24,6 +25,9 @@ const Scroller = (Platform.OS === 'web' ? ScrollView : KeyboardAwareScrollView) 
 
 export function Screen({ children, withTabBar = true, fill = false, overlay, keyboardOffset = 0 }: Props) {
   const insets = useSafeAreaInsets();
+  const bottomOffset = useCenteredBottomOffset(keyboardOffset);
+  const typing = useKeyboardState((state) => state.isVisible);
+  const restPadding = (withTabBar ? TabBarSpace : 0) + insets.bottom + Spacing.lg;
   return (
     <View
       style={styles.root}
@@ -32,14 +36,15 @@ export function Screen({ children, withTabBar = true, fill = false, overlay, key
         closeSwipedRowOutside(e.nativeEvent.pageX, e.nativeEvent.pageY);
         return false;
       }}>
-      {/* Scrolls a focused text field above the keyboard (Android is edge-to-edge). */}
+      {/* Scrolls the line being typed to the middle of the space above the keyboard (Android is edge-to-edge). */}
       <Scroller
         style={styles.scroll}
-        bottomOffset={Spacing.lg + keyboardOffset}
+        bottomOffset={bottomOffset}
         contentContainerStyle={{
           flexGrow: fill ? 1 : undefined,
           paddingTop: insets.top + Spacing.lg,
-          paddingBottom: (withTabBar ? TabBarSpace : 0) + insets.bottom + Spacing.lg,
+          // While typing, the last lines need room below them to scroll up to the middle.
+          paddingBottom: typing && Platform.OS !== 'web' ? Math.max(restPadding, bottomOffset) : restPadding,
         }}
         keyboardShouldPersistTaps="handled">
         <View style={[styles.inner, fill && styles.fill]}>{children}</View>

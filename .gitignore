@@ -45,3 +45,6 @@ example
 # native module build output
 modules/*/android/build/
 modules/*/android/.gradle/
+
+# signing key for release APKs (must stay the same, or updates won't install over the old app)
+keys/

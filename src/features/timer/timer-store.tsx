@@ -37,11 +37,16 @@ function useTimerState() {
   const runRef = useRef(run);
   const lastMinuteRef = useRef<number | null>(null);
 
-  const commitRun = useCallback((next: T.Run | null) => {
+  /**
+   * `sync` false: the run only moved on by itself (a segment's time ran out). Android
+   * works that out on its own and is ringing for it right now; sending the run again
+   * would cancel that alarm.
+   */
+  const commitRun = useCallback((next: T.Run | null, sync = true) => {
     runRef.current = next;
     setRunState(next);
     saveJson(RUN_KEY, next);
-    syncTimerToSystem(next);
+    if (sync) syncTimerToSystem(next);
   }, []);
 
   // A run restored on launch (or one that ended while the app was closed) reaches Android too.
@@ -80,10 +85,16 @@ function useTimerState() {
   }, [bounce]);
 
   const finish = useCallback(
-    (result: T.Finished) => {
-      commitRun(null);
+    (result: T.Finished, natural = false) => {
+      commitRun(null, !natural);
       setFinished(result);
       feedback.chainDone();
+      // The last segment's alarm has rung by now: clear the countdown on Android too.
+      if (natural) {
+        setTimeout(() => {
+          if (runRef.current === null) syncTimerToSystem(null);
+        }, 10_000);
+      }
     },
     [commitRun],
   );
@@ -99,9 +110,9 @@ function useTimerState() {
       if (!currentRun) return;
 
       const settled = T.settle(currentRun, t);
-      if (settled.finished) return finish(settled.finished);
+      if (settled.finished) return finish(settled.finished, true);
       if (settled.advanced > 0) {
-        commitRun(settled.run);
+        commitRun(settled.run, false);
         feedback.segmentDone();
         pop();
         return;
