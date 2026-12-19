@@ -1,7 +1,10 @@
 import { addDays, dayKey, parseDayKey } from '@/lib/dates';
 
 export type Importance = 'high' | 'normal' | 'low';
-export type BlockType = 'text' | 'heading' | 'task';
+export type BlockType = 'text' | 'heading' | 'task' | 'image';
+
+/** A picture in a note: a file the app keeps (a data URL in the browser), with its size for the layout. */
+export type NoteImage = { uri: string; width: number; height: number };
 
 /**
  * One line of a note. Every block carries the task fields, so switching a line
@@ -21,6 +24,8 @@ export type Block = {
   start?: number | null;
   /** When it should be done, in minutes from midnight; null for "around then" (only a start). */
   end?: number | null;
+  /** Set on an image line, which has no text of its own. */
+  image?: NoteImage;
 };
 
 export type Note = {
@@ -52,6 +57,11 @@ export function newBlock(type: BlockType, from?: Partial<Block>): Block {
 
 export function isTask(block: Block): boolean {
   return block.type === 'task';
+}
+
+/** A line with something in it: text, or a picture. Empty lines are the ones tidied away. */
+export function hasContent(block: Block): boolean {
+  return block.text.trim() !== '' || (block.type === 'image' && block.image !== undefined);
 }
 
 export const indentOf = (block: Block) => (block.type === 'task' ? (block.indent ?? 0) : 0);
@@ -236,5 +246,14 @@ export function noteProgress(note: Note): DayStatus {
 
 /** The first line with text, for the notes list. */
 export function notePreview(note: Note): string {
-  return note.blocks.find((b) => b.text.trim() !== '')?.text.trim() ?? '';
+  const text = note.blocks.find((b) => b.text.trim() !== '')?.text.trim();
+  if (text) return text;
+  return note.blocks.some((b) => b.type === 'image') ? 'Kép' : '';
+}
+
+/** Every picture the notes point at, so files no note uses any more can be cleared away. */
+export function imageUris(notes: Note[]): Set<string> {
+  const out = new Set<string>();
+  for (const note of notes) for (const block of note.blocks) if (block.image) out.add(block.image.uri);
+  return out;
 }

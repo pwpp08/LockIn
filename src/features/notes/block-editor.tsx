@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, TextInput, View, type TextStyle } from 'react-native';
+import { Image } from 'expo-image';
+import { Keyboard, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View, type TextStyle } from 'react-native';
 import { KeyboardStickyView, useKeyboardState } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
@@ -26,6 +27,7 @@ import {
   type Block,
   type BlockType,
   type Importance,
+  type NoteImage,
 } from './model';
 import { NotesStore } from './store';
 
@@ -69,6 +71,10 @@ export function useBlockEditor({ blocks, read, write, sorted, prune, background,
   /** The line holding the cursor right now (state lags a render behind). */
   const focusedRef = useRef<string | null>(null);
   const [pickFor, setPickFor] = useState<string | null>(null);
+  /** The picture opened full screen. */
+  const [viewing, setViewing] = useState<NoteImage | null>(null);
+  /** The line the cursor was last in, so a picture lands below it. */
+  const lastFocused = useRef<string | null>(null);
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
 
   // Focus a line created by Enter or "+" once it has rendered.
@@ -144,6 +150,7 @@ export function useBlockEditor({ blocks, read, write, sorted, prune, background,
 
   const onFocus = (id: string) => {
     focusedRef.current = id;
+    lastFocused.current = id;
     setFocusedId(id);
   };
 
@@ -161,7 +168,7 @@ export function useBlockEditor({ blocks, read, write, sorted, prune, background,
   const pruneIfEmpty = (id: string) => {
     const all = read();
     const block = all.find((b) => b.id === id);
-    if (!block || block.text.trim() !== '') return;
+    if (!block || block.type === 'image' || block.text.trim() !== '') return;
     if (prune === 'tasks' && block.type !== 'task') return;
     if (prune === 'tasks' && all.length === 1) {
       update(id, { type: 'text', indent: 0 });
@@ -180,7 +187,7 @@ export function useBlockEditor({ blocks, read, write, sorted, prune, background,
   const append = (type: BlockType) => {
     const all = read();
     const last = all.at(-1);
-    if (last && last.text.trim() === '') {
+    if (last && last.type !== 'image' && last.text.trim() === '') {
       if (last.type !== type) update(last.id, { type, indent: 0 });
       inputs.current.get(last.id)?.focus();
       return;
@@ -193,30 +200,60 @@ export function useBlockEditor({ blocks, read, write, sorted, prune, background,
     pendingFocus.current = next.id;
   };
 
+  /**
+   * Puts a picture below the line the cursor was last in (at the end if none), and
+   * an empty text line after it so writing can go on under the picture.
+   */
+  const insertImage = (image: NoteImage) => {
+    const all = read();
+    const after = all.findIndex((b) => b.id === lastFocused.current);
+    let at = after < 0 ? all.length : groupRange(all, after)[1];
+    // An empty line at the spot is taken over instead of being left above the picture.
+    const blank = all[at - 1];
+    const reuse = blank !== undefined && blank.type === 'text' && blank.text.trim() === '' && at === all.length;
+    if (reuse) at -= 1;
+    const picture = newBlock('image', { image });
+    const next = [...all.slice(0, at), picture];
+    const rest = all.slice(reuse ? at + 1 : at);
+    const tail = rest[0]?.type === 'text' && rest[0].text.trim() === '' ? [] : [newBlock('text')];
+    write([...next, ...tail, ...rest]);
+    lastFocused.current = (tail[0] ?? rest[0] ?? picture).id;
+  };
+
   const shown = sorted ? sortByImportance(blocks) : blocks;
   const focused = blocks.find((b) => b.id === focusedId) ?? null;
 
-  const renderRow = (block: Block, handle: ReactNode) => (
-    <SwipeToDelete label={block.type === 'task' ? 'Feladat törlése' : 'Sor törlése'} onDelete={() => remove(block.id)}>
-      <BlockRow
-        block={block}
-        handle={sorted ? <View style={styles.handleSpace} /> : handle}
-        background={background}
-        focused={block.id === focusedId}
-        setInput={(el) => {
-          if (el) inputs.current.set(block.id, el);
-          else inputs.current.delete(block.id);
-        }}
-        onChangeText={(text) => update(block.id, { text })}
-        onToggle={() => write(toggleDone(read(), block.id))}
-        onSubmit={() => onSubmit(block.id)}
-        onBackspaceEmpty={() => onBackspaceEmpty(block.id)}
-        onFocus={() => onFocus(block.id)}
-        onBlur={() => onBlur(block.id)}
-        onRemove={() => remove(block.id)}
-      />
-    </SwipeToDelete>
-  );
+  const renderRow = (block: Block, handle: ReactNode) =>
+    block.type === 'image' ? (
+      <SwipeToDelete label="Kép törlése" onDelete={() => remove(block.id)}>
+        <ImageRow
+          image={block.image}
+          handle={sorted ? <View style={styles.handleSpace} /> : handle}
+          background={background}
+          onOpen={() => block.image && setViewing(block.image)}
+        />
+      </SwipeToDelete>
+    ) : (
+      <SwipeToDelete label={block.type === 'task' ? 'Feladat törlése' : 'Sor törlése'} onDelete={() => remove(block.id)}>
+        <BlockRow
+          block={block}
+          handle={sorted ? <View style={styles.handleSpace} /> : handle}
+          background={background}
+          focused={block.id === focusedId}
+          setInput={(el) => {
+            if (el) inputs.current.set(block.id, el);
+            else inputs.current.delete(block.id);
+          }}
+          onChangeText={(text) => update(block.id, { text })}
+          onToggle={() => write(toggleDone(read(), block.id))}
+          onSubmit={() => onSubmit(block.id)}
+          onBackspaceEmpty={() => onBackspaceEmpty(block.id)}
+          onFocus={() => onFocus(block.id)}
+          onBlur={() => onBlur(block.id)}
+          onRemove={() => remove(block.id)}
+        />
+      </SwipeToDelete>
+    );
 
   const list = (
     <View style={styles.blocks}>
@@ -260,10 +297,11 @@ export function useBlockEditor({ blocks, read, write, sorted, prune, background,
           }}
         />
       )}
+      {viewing && <ImageViewer image={viewing} onClose={() => setViewing(null)} />}
     </>
   );
 
-  return { list, overlay, append, editing: focused !== null };
+  return { list, overlay, append, insertImage, editing: focused !== null };
 }
 
 function ToolbarDock({ children }: { children: ReactNode }) {
@@ -280,6 +318,48 @@ function ToolbarDock({ children }: { children: ReactNode }) {
     <KeyboardStickyView offset={{ closed: 0, opened: insets.bottom }} style={styles.sticky}>
       <View style={[styles.toolbar, { paddingBottom: insets.bottom + Spacing.sm }]}>{children}</View>
     </KeyboardStickyView>
+  );
+}
+
+/** A picture line: as wide as the text, at its own proportions (very tall ones are cropped). Tap opens it. */
+function ImageRow({
+  image,
+  handle,
+  background,
+  onOpen,
+}: {
+  image: NoteImage | undefined;
+  handle: ReactNode;
+  background: string;
+  onOpen(): void;
+}) {
+  const ratio = image && image.height > 0 ? Math.max(image.width / image.height, 0.75) : 4 / 3;
+  return (
+    <View style={[styles.blockRow, styles.imageRow, { backgroundColor: background }]}>
+      <View style={[styles.handleWrap, styles.imageHandle]}>{handle}</View>
+      <Pressable accessibilityRole="imagebutton" accessibilityLabel="Kép megnyitása" onPress={onOpen} style={styles.imageWrap}>
+        {image ? (
+          <Image source={{ uri: image.uri }} style={[styles.image, { aspectRatio: ratio }]} contentFit="cover" transition={150} />
+        ) : (
+          <View style={[styles.image, styles.imageMissing, { aspectRatio: ratio }]}>
+            <AppText variant="small" color="inkMuted">
+              A kép nem található
+            </AppText>
+          </View>
+        )}
+      </Pressable>
+    </View>
+  );
+}
+
+/** The whole picture over everything; a tap or Back closes it. */
+function ImageViewer({ image, onClose }: { image: NoteImage; onClose(): void }) {
+  return (
+    <Modal visible transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Bezárás" onPress={onClose} style={styles.viewer}>
+        <Image source={{ uri: image.uri }} style={styles.viewerImage} contentFit="contain" />
+      </Pressable>
+    </Modal>
   );
 }
 
@@ -494,6 +574,13 @@ const styles = StyleSheet.create({
   headingRow: { marginTop: Spacing.sm },
   handleWrap: { justifyContent: 'center' },
   handleSpace: { width: 32 },
+  imageRow: { paddingVertical: Spacing.xs },
+  imageHandle: { height: 48 },
+  imageWrap: { flex: 1, marginRight: Spacing.sm },
+  image: { width: '100%', borderRadius: Radius.card, backgroundColor: Colors.surface },
+  imageMissing: { alignItems: 'center', justifyContent: 'center' },
+  viewer: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.94)', alignItems: 'center', justifyContent: 'center' },
+  viewerImage: { width: '100%', height: '100%' },
   checkWrap: { justifyContent: 'center', marginRight: 4 },
   input: { flex: 1, color: Colors.ink, padding: 0, margin: 0, paddingVertical: 4, textAlignVertical: 'top' },
   done: { color: Colors.inkMuted, textDecorationLine: 'line-through' },

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { KeyboardAwareScrollView, useKeyboardState } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
@@ -12,6 +12,7 @@ import { confirmAction } from '@/lib/confirm';
 import { useCenteredBottomOffset } from '@/lib/keyboard';
 
 import { TOOLBAR_SPACE, useBlockEditor } from './block-editor';
+import { CAN_USE_CAMERA, pickImage, type ImageSource } from './images';
 import { noteProgress, type Note } from './model';
 import { NotesStore, getNote, useNote } from './store';
 
@@ -47,6 +48,21 @@ function Editor({ note, focusTitle }: { note: Note; focusTitle: boolean }) {
   });
   const bottomOffset = useCenteredBottomOffset(TOOLBAR_SPACE);
   const typing = useKeyboardState((state) => state.isVisible);
+
+  const [picking, setPicking] = useState(false);
+  const addImage = async (source: ImageSource) => {
+    if (picking) return;
+    setPicking(true);
+    Keyboard.dismiss();
+    try {
+      const image = await pickImage(source);
+      if (image) editor.insertImage(image);
+    } catch (error) {
+      console.warn('Nem sikerült a képet hozzáadni', error);
+    } finally {
+      setPicking(false);
+    }
+  };
 
   const remove = () =>
     confirmAction('Törlöd a jegyzetet?', 'A benne lévő feladatok is törlődnek, és nem lehet visszahozni.', 'Törlés', () => {
@@ -115,6 +131,8 @@ function Editor({ note, focusTitle }: { note: Note; focusTitle: boolean }) {
         <View style={styles.addRow}>
           <AddButton label="+ Szöveg" onPress={() => editor.append('text')} />
           <AddButton label="+ Lista" onPress={() => editor.append('task')} />
+          <AddButton label="+ Kép" onPress={() => addImage('library')} />
+          {CAN_USE_CAMERA && <AddButton label="+ Fotó" onPress={() => addImage('camera')} />}
         </View>
         <Pressable
           accessibilityRole="button"
@@ -189,7 +207,7 @@ const styles = StyleSheet.create({
   },
   title: { color: Colors.ink, padding: 0 },
   blocks: { marginTop: Spacing.sm },
-  addRow: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.sm },
+  addRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginTop: Spacing.sm },
   addButton: {
     height: 36,
     paddingHorizontal: 14,
