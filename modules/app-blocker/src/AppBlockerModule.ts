@@ -3,16 +3,20 @@ import { requireOptionalNativeModule } from 'expo';
 export type LaunchableApp = { packageName: string; label: string };
 
 type AppBlockerNative = {
-  isServiceEnabled(): boolean;
-  /** Whether the notification listener that hides locked apps' notifications is allowed. */
-  isNotificationAccessEnabled(): boolean;
-  openNotificationAccessSettings(): void;
+  /** Usage Access: lets the blocker see which app is in front. */
+  hasUsageAccess(): boolean;
+  openUsageAccessSettings(): void;
+  /** Do Not Disturb access, for the optional "Ne zavarjanak" while a lock holds. */
+  hasDndAccess(): boolean;
+  openDndAccessSettings(): void;
+  /** "Display over other apps": lets the blocker cover a locked app. */
+  canCoverApps(): boolean;
+  openOverlaySettings(): void;
   /** True when Android won't stop the blocker to save battery ("Korlátlan"). */
   isBatteryUnrestricted(): boolean;
   /** Shows the system dialog that lets the app run unrestricted in the background. */
   requestBatteryUnrestricted(): void;
-  openAccessibilitySettings(): void;
-  /** App info screen: "Allow restricted settings" (⋮) and battery use live here. */
+  /** App info screen: battery use lives here. */
   openAppDetails(): void;
   /** Apps with a launcher icon, sorted by name; our own app is left out. */
   getLaunchableApps(): LaunchableApp[];

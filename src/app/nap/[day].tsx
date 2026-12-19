@@ -6,6 +6,7 @@ import { AppText } from '@/components/app-text';
 import { Screen } from '@/components/screen';
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { DayLines, DayStatus, TOOLBAR_SPACE, useDayEditor } from '@/features/notes/day-page';
+import { DayTimeline } from '@/features/notes/day-timeline';
 import { dayPage } from '@/features/notes/model';
 import { useNotes } from '@/features/notes/store';
 import { dayKey, formatLongDay, formatRelativeDay, parseDayKey } from '@/lib/dates';
@@ -37,6 +38,7 @@ export default function DayScreen() {
       </View>
       {!editor.editing && <DayStatus notes={notes} day={day} isToday={day === dayKey(today)} />}
       <DayLines editor={editor} hasLines={hasLines} />
+      <DayTimeline notes={notes} day={day} isToday={day === dayKey(today)} />
     </Screen>
   );
 }

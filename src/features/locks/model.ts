@@ -21,9 +21,11 @@ export type LockSettings = {
   noTasksNoLock: boolean;
   /** How long an emergency unlock keeps an app open. */
   emergencyMinutes: number;
+  /** Turn on Do Not Disturb while a lock holds (silences every app, not only the locked ones). */
+  dndWhileLocked: boolean;
 };
 
-export const DEFAULT_SETTINGS: LockSettings = { noTasksNoLock: true, emergencyMinutes: 10 };
+export const DEFAULT_SETTINGS: LockSettings = { noTasksNoLock: true, emergencyMinutes: 10, dndWhileLocked: false };
 
 export function newRule(id: string): LockRule {
   return { id, name: '', packages: [], appNames: {}, mode: 'from_time', startTime: '06:00', freeMinutes: 30, enabled: true };

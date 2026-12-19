@@ -1,7 +1,10 @@
 import { addDays, dayKey, parseDayKey } from '@/lib/dates';
 
 export type Importance = 'high' | 'normal' | 'low';
-export type BlockType = 'text' | 'heading' | 'task';
+export type BlockType = 'text' | 'heading' | 'task' | 'image';
+
+/** A picture in a note: a file the app keeps (a data URL in the browser), with its size for the layout. */
+export type NoteImage = { uri: string; width: number; height: number };
 
 /**
  * One line of a note. Every block carries the task fields, so switching a line
@@ -17,6 +20,12 @@ export type Block = {
   indent?: number;
   /** Category colour key (see categories.ts); missing or null for none. */
   color?: string | null;
+  /** Day plan: when the task is planned, in minutes from midnight. Missing or null for unplanned. */
+  start?: number | null;
+  /** When it should be done, in minutes from midnight; null for "around then" (only a start). */
+  end?: number | null;
+  /** Set on an image line, which has no text of its own. */
+  image?: NoteImage;
 };
 
 export type Note = {
@@ -48,6 +57,11 @@ export function newBlock(type: BlockType, from?: Partial<Block>): Block {
 
 export function isTask(block: Block): boolean {
   return block.type === 'task';
+}
+
+/** A line with something in it: text, or a picture. Empty lines are the ones tidied away. */
+export function hasContent(block: Block): boolean {
+  return block.text.trim() !== '' || (block.type === 'image' && block.image !== undefined);
 }
 
 export const indentOf = (block: Block) => (block.type === 'task' ? (block.indent ?? 0) : 0);
@@ -139,6 +153,48 @@ export function sortByImportance(blocks: Block[]): Block[] {
   return out;
 }
 
+/** A task planned into the day (it has a start time on the timeline). */
+export const isTimed = (block: Block) => isTask(block) && typeof block.start === 'number';
+
+/** "9:00" for 540. */
+export function formatMinutes(minutes: number): string {
+  const m = ((Math.round(minutes) % 1440) + 1440) % 1440;
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+}
+
+/** "9:00–10:30", or "kb. 9:00" when only a start is set. */
+export function formatTimeRange(block: Pick<Block, 'start' | 'end'>): string {
+  if (typeof block.start !== 'number') return '';
+  if (typeof block.end !== 'number') return `kb. ${formatMinutes(block.start)}`;
+  return `${formatMinutes(block.start)}–${block.end >= 1440 ? '24:00' : formatMinutes(block.end)}`;
+}
+
+/**
+ * Puts a day's tasks in the order they're planned: inside each run of consecutive
+ * tasks, timed tasks (with their subtasks) come first by start time, then the rest
+ * in their old order. Notes between lists stay where they are.
+ */
+export function sortByTime(blocks: Block[]): Block[] {
+  const out: Block[] = [];
+  let i = 0;
+  while (i < blocks.length) {
+    if (!isTask(blocks[i])) {
+      out.push(blocks[i++]);
+      continue;
+    }
+    const groups: Block[][] = [];
+    while (i < blocks.length && isTask(blocks[i])) {
+      const [start, end] = groupRange(blocks, i);
+      groups.push(blocks.slice(start, end));
+      i = end;
+    }
+    const timed = groups.filter((g) => isTimed(g[0])).sort((a, b) => (a[0].start ?? 0) - (b[0].start ?? 0));
+    const rest = groups.filter((g) => !isTimed(g[0]));
+    out.push(...timed.flat(), ...rest.flat());
+  }
+  return normalizeIndents(out);
+}
+
 const hasText = (block: Block) => block.text.trim() !== '';
 
 export function dayPage(notes: Note[], day: string): Note | undefined {
@@ -190,5 +246,14 @@ export function noteProgress(note: Note): DayStatus {
 
 /** The first line with text, for the notes list. */
 export function notePreview(note: Note): string {
-  return note.blocks.find((b) => b.text.trim() !== '')?.text.trim() ?? '';
+  const text = note.blocks.find((b) => b.text.trim() !== '')?.text.trim();
+  if (text) return text;
+  return note.blocks.some((b) => b.type === 'image') ? 'Kép' : '';
+}
+
+/** Every picture the notes point at, so files no note uses any more can be cleared away. */
+export function imageUris(notes: Note[]): Set<string> {
+  const out = new Set<string>();
+  for (const note of notes) for (const block of note.blocks) if (block.image) out.add(block.image.uri);
+  return out;
 }

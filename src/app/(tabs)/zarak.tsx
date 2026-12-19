@@ -34,13 +34,14 @@ export default function LocksScreen() {
   return <Locks blocker={AppBlocker} />;
 }
 
-type Setup = { service: boolean; notifications: boolean; battery: boolean };
+type Setup = { usage: boolean; overlay: boolean; battery: boolean; dnd: boolean };
 
 function readSetup(blocker: Blocker): Setup {
   return {
-    service: blocker.isServiceEnabled(),
-    notifications: blocker.isNotificationAccessEnabled(),
+    usage: blocker.hasUsageAccess(),
+    overlay: blocker.canCoverApps(),
     battery: blocker.isBatteryUnrestricted(),
+    dnd: blocker.hasDndAccess(),
   };
 }
 
@@ -62,7 +63,7 @@ function Locks({ blocker }: { blocker: Blocker }) {
   }, [refresh]);
 
   const emergencyIndex = Math.max(0, EMERGENCY_STEPS.indexOf(settings.emergencyMinutes));
-  const allSet = setup.service && setup.notifications && setup.battery;
+  const allSet = setup.usage && setup.overlay && setup.battery;
 
   return (
     <Screen>
@@ -79,18 +80,18 @@ function Locks({ blocker }: { blocker: Blocker }) {
         <View style={styles.card}>
           <AppText variant="heading">Még be kell állítani</AppText>
           <SetupStep
-            done={setup.service}
-            title="Zárolás"
-            detail="Kisegítő lehetőségek → Telepített alkalmazások → „LockIn – alkalmazászár” → be."
+            done={setup.usage}
+            title="Használati hozzáférés"
+            detail="Ebből látja a LockIn, melyik app van előtérben. Keresd meg a LockInt, és kapcsold be."
             action="Megnyitás"
-            onPress={() => blocker.openAccessibilitySettings()}
+            onPress={() => blocker.openUsageAccessSettings()}
           />
           <SetupStep
-            done={setup.notifications}
-            title="Értesítések elrejtése"
-            detail="Amíg egy app zárva van, az értesítései sem jönnek át. Kapcsold be: „LockIn – értesítések elrejtése”."
+            done={setup.overlay}
+            title="Megjelenítés más appok felett"
+            detail="Ezzel tudja a LockIn letakarni a zárolt appot. Kapcsold be: „Megjelenítés más alkalmazások felett”."
             action="Megnyitás"
-            onPress={() => blocker.openNotificationAccessSettings()}
+            onPress={() => blocker.openOverlaySettings()}
           />
           <SetupStep
             done={setup.battery}
@@ -99,15 +100,6 @@ function Locks({ blocker }: { blocker: Blocker }) {
             action="Engedélyezés"
             onPress={() => blocker.requestBatteryUnrestricted()}
           />
-          {!(setup.service && setup.notifications) && (
-            <AppText variant="small" color="inkMuted" style={styles.divided}>
-              Ha a kapcsoló szürke és nem engedi: Alkalmazásinfó → ⋮ menü → „Korlátozott beállítások engedélyezése”,
-              majd próbáld újra.
-            </AppText>
-          )}
-          {!(setup.service && setup.notifications) && (
-            <PillButton label="Alkalmazásinfó" kind="outline" onPress={() => blocker.openAppDetails()} />
-          )}
         </View>
       )}
 
@@ -145,6 +137,33 @@ function Locks({ blocker }: { blocker: Blocker }) {
             accessibilityLabel="Feladat nélküli napon nincs zár"
           />
         </View>
+        <View style={[styles.row, styles.divided]}>
+          <View style={styles.flex}>
+            <AppText variant="bodyStrong">Ne zavarjanak, amíg zár van</AppText>
+            <AppText variant="small" color="inkMuted">
+              Bekapcsolja a „Ne zavarjanak” módot, amíg egy app zárva van. Minden app értesítését elnémítja, nem csak
+              a zároltakét; a kivételeid (pl. kedvenc hívók) továbbra is átjönnek.
+            </AppText>
+          </View>
+          <Switch
+            value={settings.dndWhileLocked}
+            onValueChange={(on) => {
+              LocksStore.setSettings({ dndWhileLocked: on });
+              if (on && !setup.dnd) blocker.openDndAccessSettings();
+            }}
+            trackColor={{ true: Colors.blue, false: Colors.surfaceHigh }}
+            thumbColor={Colors.ink}
+            accessibilityLabel="Ne zavarjanak, amíg zár van"
+          />
+        </View>
+        {settings.dndWhileLocked && !setup.dnd && (
+          <View style={styles.divided}>
+            <AppText variant="small" color="inkMuted">
+              Ehhez engedélyezd a LockIn számára a „Ne zavarjanak” hozzáférést.
+            </AppText>
+            <PillButton label="Engedélyezés" kind="outline" onPress={() => blocker.openDndAccessSettings()} />
+          </View>
+        )}
         <View style={[styles.row, styles.divided]}>
           <View style={styles.flex}>
             <AppText variant="bodyStrong">Vészhelyzet</AppText>

@@ -36,6 +36,7 @@ export function useLockSync() {
           })),
           noTasksNoLock: settings.noTasksNoLock,
           emergencyMinutes: settings.emergencyMinutes,
+          dndWhileLocked: settings.dndWhileLocked,
         }),
       );
       blocker.setDayStatus(JSON.stringify(dayStatuses(notes, addDays(today, -1), 16)));

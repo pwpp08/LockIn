@@ -4,7 +4,9 @@ import { AppState } from 'react-native';
 import { formatDayTitle, parseDayKey } from '@/lib/dates';
 import { loadJson, saveJson } from '@/lib/kv';
 
-import { groupRange, indentOf, newBlock, newId, normalizeIndents, toggleDone, type Block, type Note } from './model';
+import { sweepUnusedImages } from './images';
+
+import { groupRange, hasContent, imageUris, indentOf, newBlock, newId, normalizeIndents, toggleDone, type Block, type Note } from './model';
 
 const KEY = 'notes.v1';
 const SAVE_DELAY = 400;
@@ -12,6 +14,9 @@ const SAVE_DELAY = 400;
 let notes: Note[] = migrate(loadJson<Note[]>(KEY) ?? []);
 const listeners = new Set<() => void>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+// Pictures of deleted lines and notes stay on disk until the next start, then go.
+setTimeout(() => sweepUnusedImages(imageUris(notes)), 5000);
 
 function newDayPage(day: string, blocks: Block[]): Note {
   const now = Date.now();
@@ -118,7 +123,7 @@ export const NotesStore = {
   /** Leaving a note that was opened but never written in doesn't leave an empty card behind. */
   removeIfEmpty(id: string) {
     const note = notes.find((n) => n.id === id);
-    if (note && note.title.trim() === '' && note.blocks.every((b) => b.text.trim() === '')) {
+    if (note && note.title.trim() === '' && !note.blocks.some(hasContent)) {
       commit(notes.filter((n) => n.id !== id));
     }
   },
@@ -153,7 +158,7 @@ export const NotesStore = {
     const left = normalizeIndents([...from.blocks.slice(0, start), ...from.blocks.slice(end)]);
     let next = notes.map((n) => (n.id === from.id ? touch(n, { blocks: left }) : n));
     const page = next.find((n) => n.day === day);
-    if (page) next = next.map((n) => (n === page ? touch(n, { blocks: [...n.blocks.filter((b) => b.text.trim() !== ''), ...group] }) : n));
+    if (page) next = next.map((n) => (n === page ? touch(n, { blocks: [...n.blocks.filter(hasContent), ...group] }) : n));
     else next = [newDayPage(day, group), ...next];
     commit(next);
   },
@@ -184,7 +189,7 @@ export const NotesStore = {
       n.blocks.some((b) => ids.has(b.id)) ? touch(n, { blocks: normalizeIndents(n.blocks.filter((b) => !ids.has(b.id))) }) : n,
     );
     const page = next.find((n) => n.day === day);
-    if (page) next = next.map((n) => (n === page ? touch(n, { blocks: [...n.blocks.filter((b) => b.text.trim() !== ''), ...moved] }) : n));
+    if (page) next = next.map((n) => (n === page ? touch(n, { blocks: [...n.blocks.filter(hasContent), ...moved] }) : n));
     else next = [newDayPage(day, moved), ...next];
     commit(next);
   },

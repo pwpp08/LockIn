@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-  <string name="app_blocker_label">LockIn – alkalmazászár</string>
-  <string name="app_blocker_description">Felismeri, ha egy zárolt alkalmazást nyitsz meg, és helyette a mai feladataidat mutatja. Semmilyen tartalmat nem olvas és nem küld el.</string>
-  <string name="app_blocker_notifications_label">LockIn – értesítések elrejtése</string>
-</resources>

@@ -2,7 +2,6 @@ package app.studyapp.blocker
 
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -53,7 +52,11 @@ class AppBlockerModule : Module() {
     }
 
     // While a chain runs, the app itself may show over the lock screen (only its timer view is reachable then).
-    OnActivityEntersForeground { applyShowWhenLocked() }
+    // Back from Android settings, Usage Access may be on now: start the monitor if a rule needs it.
+    OnActivityEntersForeground {
+      applyShowWhenLocked()
+      appContext.reactContext?.let { BlockerMonitorService.sync(it) }
+    }
 
     Function("isDeviceLocked") {
       (context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
@@ -69,20 +72,28 @@ class AppBlockerModule : Module() {
       }
     }
 
-    Function("isServiceEnabled") { isServiceEnabled() }
+    // Usage Access: lets the blocker see which app is in front.
+    Function("hasUsageAccess") { BlockerMonitorService.hasUsageAccess(context) }
 
-    Function("isNotificationAccessEnabled") {
-      val enabled = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: ""
-      val expected = ComponentName(context, BlockerNotificationService::class.java)
-      enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
+    Function("openUsageAccessSettings") {
+      val direct = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:${context.packageName}"))
+      try {
+        startSettings(direct)
+      } catch (_: Exception) {
+        startSettings(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+      }
     }
 
-    Function("openNotificationAccessSettings") {
-      val component = ComponentName(context, BlockerNotificationService::class.java)
-      val direct = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-        .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component.flattenToString())
-      if (Build.VERSION.SDK_INT >= 30 && direct.resolveActivity(context.packageManager) != null) startSettings(direct)
-      else startSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    // Do Not Disturb access, for the optional "Ne zavarjanak" while a lock holds.
+    Function("hasDndAccess") { DndController.hasAccess(context) }
+
+    Function("openDndAccessSettings") { startSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
+
+    // "Display over other apps": lets the blocker put its screen over a locked app.
+    Function("canCoverApps") { BlockerMonitorService.canCover(context) }
+
+    Function("openOverlaySettings") {
+      startSettings(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
     }
 
     Function("isBatteryUnrestricted") {
@@ -96,11 +107,7 @@ class AppBlockerModule : Module() {
       else startSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
     }
 
-    Function("openAccessibilitySettings") {
-      startSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-    }
-
-    // "Allow restricted settings" (⋮) and battery use live on this screen.
+    // Battery use lives on this screen.
     Function("openAppDetails") {
       startSettings(
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
@@ -119,15 +126,16 @@ class AppBlockerModule : Module() {
         .map { (pkg, label) -> mapOf("packageName" to pkg, "label" to label) }
     }
 
-    // A changed rule or task list can lock an app right now: clear its notifications too.
+    // Rules switched on or off: the monitor service starts or stops with them.
     Function("setConfig") { json: String ->
       BlockerStore.setConfig(context, json)
-      BlockerNotificationService.sweep()
+      BlockerMonitorService.sync(context)
     }
 
+    // Ticking off the last task lifts the locks: Do Not Disturb goes off with them.
     Function("setDayStatus") { json: String ->
       BlockerStore.setDayStatus(context, json)
-      BlockerNotificationService.sweep()
+      DndController.update(context)
     }
 
     Function("setTodayTasks") { json: String -> BlockerStore.setTodayTasks(context, json) }
@@ -226,15 +234,6 @@ class AppBlockerModule : Module() {
     if (Build.VERSION.SDK_INT < 27) return
     val show = TimerState.snapshot(activity) != null
     activity.runOnUiThread { activity.setShowWhenLocked(show) }
-  }
-
-  private fun isServiceEnabled(): Boolean {
-    val expected = ComponentName(context, BlockerAccessibilityService::class.java)
-    val enabled = Settings.Secure.getString(
-      context.contentResolver,
-      Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-    ) ?: return false
-    return enabled.split(':').any { ComponentName.unflattenFromString(it) == expected }
   }
 
   private fun startSettings(intent: Intent) {

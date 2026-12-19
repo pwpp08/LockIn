@@ -37,6 +37,14 @@
         }
       ],
       "expo-sqlite",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "A LockIn a jegyzeteidbe tesz képeket a galériádból.",
+          "cameraPermission": "A LockIn fotót készít a jegyzeteidbe.",
+          "microphonePermission": false
+        }
+      ],
       "./plugins/with-modern-cmake",
       "./plugins/with-release-signing"
     ],
