@@ -22,6 +22,8 @@ internal data class LockConfig(
   val rules: List<LockRule>,
   val noTasksNoLock: Boolean,
   val emergencyMinutes: Int,
+  /** Turn on Do Not Disturb while a lock holds (see DndController). */
+  val dndWhileLocked: Boolean = false,
 )
 
 internal data class OpenTask(val text: String, val importance: String)
@@ -83,6 +85,7 @@ internal object BlockerStore {
         },
         noTasksNoLock = obj.optBoolean("noTasksNoLock", true),
         emergencyMinutes = obj.optInt("emergencyMinutes", 10),
+        dndWhileLocked = obj.optBoolean("dndWhileLocked", false),
       )
     } catch (_: Exception) {
       LockConfig(emptyList(), noTasksNoLock = true, emergencyMinutes = 10)

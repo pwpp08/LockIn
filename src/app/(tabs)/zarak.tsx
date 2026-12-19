@@ -34,13 +34,14 @@ export default function LocksScreen() {
   return <Locks blocker={AppBlocker} />;
 }
 
-type Setup = { usage: boolean; overlay: boolean; battery: boolean };
+type Setup = { usage: boolean; overlay: boolean; battery: boolean; dnd: boolean };
 
 function readSetup(blocker: Blocker): Setup {
   return {
     usage: blocker.hasUsageAccess(),
     overlay: blocker.canCoverApps(),
     battery: blocker.isBatteryUnrestricted(),
+    dnd: blocker.hasDndAccess(),
   };
 }
 
@@ -136,6 +137,33 @@ function Locks({ blocker }: { blocker: Blocker }) {
             accessibilityLabel="Feladat nélküli napon nincs zár"
           />
         </View>
+        <View style={[styles.row, styles.divided]}>
+          <View style={styles.flex}>
+            <AppText variant="bodyStrong">Ne zavarjanak, amíg zár van</AppText>
+            <AppText variant="small" color="inkMuted">
+              Bekapcsolja a „Ne zavarjanak” módot, amíg egy app zárva van. Minden app értesítését elnémítja, nem csak
+              a zároltakét; a kivételeid (pl. kedvenc hívók) továbbra is átjönnek.
+            </AppText>
+          </View>
+          <Switch
+            value={settings.dndWhileLocked}
+            onValueChange={(on) => {
+              LocksStore.setSettings({ dndWhileLocked: on });
+              if (on && !setup.dnd) blocker.openDndAccessSettings();
+            }}
+            trackColor={{ true: Colors.blue, false: Colors.surfaceHigh }}
+            thumbColor={Colors.ink}
+            accessibilityLabel="Ne zavarjanak, amíg zár van"
+          />
+        </View>
+        {settings.dndWhileLocked && !setup.dnd && (
+          <View style={styles.divided}>
+            <AppText variant="small" color="inkMuted">
+              Ehhez engedélyezd a LockIn számára a „Ne zavarjanak” hozzáférést.
+            </AppText>
+            <PillButton label="Engedélyezés" kind="outline" onPress={() => blocker.openDndAccessSettings()} />
+          </View>
+        )}
         <View style={[styles.row, styles.divided]}>
           <View style={styles.flex}>
             <AppText variant="bodyStrong">Vészhelyzet</AppText>

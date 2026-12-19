@@ -54,6 +54,14 @@ class BlockerMonitorService : Service() {
     }
   }
 
+  /** Do Not Disturb follows the locks, also while the screen is off (a start time can pass then). */
+  private val dndTick = object : Runnable {
+    override fun run() {
+      DndController.update(this@BlockerMonitorService)
+      handler.postDelayed(this, DND_CHECK_MS)
+    }
+  }
+
   private val screen = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       when (intent.action) {
@@ -76,6 +84,7 @@ class BlockerMonitorService : Service() {
     if (Build.VERSION.SDK_INT >= 33) registerReceiver(screen, filter, RECEIVER_NOT_EXPORTED)
     else registerReceiver(screen, filter)
     if (getSystemService(PowerManager::class.java).isInteractive) startPolling()
+    handler.post(dndTick)
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -85,6 +94,8 @@ class BlockerMonitorService : Service() {
 
   override fun onDestroy() {
     stopPolling()
+    handler.removeCallbacks(dndTick)
+    DndController.release(this)
     endSession()
     try {
       unregisterReceiver(screen)
@@ -246,6 +257,7 @@ class BlockerMonitorService : Service() {
     private const val POLL_MS = 700L
     private const val RECHECK_MS = 30_000L
     private const val CATCH_UP_MS = 10_000L
+    private const val DND_CHECK_MS = 60_000L
 
     fun hasUsageAccess(context: Context): Boolean {
       val ops = context.getSystemService(AppOpsManager::class.java)
@@ -263,6 +275,7 @@ class BlockerMonitorService : Service() {
     /** Runs the service while a lock rule is on and Usage Access is granted; stops it otherwise. */
     fun sync(context: Context) {
       val ctx = context.applicationContext
+      DndController.update(ctx)
       val needed = hasUsageAccess(ctx) && BlockerStore.config(ctx).rules.any { it.enabled }
       val intent = Intent(ctx, BlockerMonitorService::class.java)
       try {

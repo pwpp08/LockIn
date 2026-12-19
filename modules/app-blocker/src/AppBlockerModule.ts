@@ -6,6 +6,9 @@ type AppBlockerNative = {
   /** Usage Access: lets the blocker see which app is in front. */
   hasUsageAccess(): boolean;
   openUsageAccessSettings(): void;
+  /** Do Not Disturb access, for the optional "Ne zavarjanak" while a lock holds. */
+  hasDndAccess(): boolean;
+  openDndAccessSettings(): void;
   /** "Display over other apps": lets the blocker cover a locked app. */
   canCoverApps(): boolean;
   openOverlaySettings(): void;

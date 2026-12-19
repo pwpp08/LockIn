@@ -84,6 +84,11 @@ class AppBlockerModule : Module() {
       }
     }
 
+    // Do Not Disturb access, for the optional "Ne zavarjanak" while a lock holds.
+    Function("hasDndAccess") { DndController.hasAccess(context) }
+
+    Function("openDndAccessSettings") { startSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
+
     // "Display over other apps": lets the blocker put its screen over a locked app.
     Function("canCoverApps") { BlockerMonitorService.canCover(context) }
 
@@ -127,7 +132,11 @@ class AppBlockerModule : Module() {
       BlockerMonitorService.sync(context)
     }
 
-    Function("setDayStatus") { json: String -> BlockerStore.setDayStatus(context, json) }
+    // Ticking off the last task lifts the locks: Do Not Disturb goes off with them.
+    Function("setDayStatus") { json: String ->
+      BlockerStore.setDayStatus(context, json)
+      DndController.update(context)
+    }
 
     Function("setTodayTasks") { json: String -> BlockerStore.setTodayTasks(context, json) }
 
