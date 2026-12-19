@@ -5,7 +5,20 @@ import Svg, { Circle, ClipPath, Defs, G, Line, Path, Rect } from 'react-native-s
 import { Colors } from '@/constants/theme';
 
 export type DomeMood = 'awake' | 'sleepy' | 'resting' | 'happy';
-export type DomeAccessory = 'none' | 'gradcap' | 'glasses' | 'nightcap' | 'cup' | 'padlock' | 'partyhat';
+export type DomeAccessory =
+  | 'none'
+  | 'gradcap'
+  | 'glasses'
+  | 'cup'
+  | 'padlock'
+  | 'partyhat'
+  // Free-day looks: calm, no task on the list.
+  | 'zzz'
+  | 'sleepmask'
+  | 'sunglasses'
+  | 'sprout'
+  | 'beanie'
+  | 'book';
 
 type Props = {
   width: number;
@@ -44,9 +57,14 @@ const TOP: Record<DomeAccessory, number> = {
   glasses: -6,
   cup: -6,
   padlock: -6,
+  sleepmask: -6,
+  sunglasses: -6,
+  book: -6,
   gradcap: -40,
-  nightcap: -50,
   partyhat: -52,
+  zzz: -62,
+  sprout: -42,
+  beanie: -52,
 };
 
 function viewBoxFor(accessory: DomeAccessory) {
@@ -165,20 +183,79 @@ function Accessory({ kind }: { kind: DomeAccessory }) {
           <Line x1={142} y1={EYE_Y - 3} x2={160} y2={EYE_Y - 10} strokeLinecap="round" />
         </G>
       );
-    case 'nightcap':
-      return (
-        <G>
-          <Path d="M58 14 Q100 -6 142 14 L150 -30 Q118 -46 58 14 Z" fill={Colors.pink} stroke={ink} strokeWidth={3} strokeLinejoin="round" />
-          <Path d="M56 15 Q100 -4 144 15" stroke={Colors.white} strokeWidth={9} fill="none" strokeLinecap="round" />
-          <Circle cx={152} cy={-31} r={9} fill={Colors.white} stroke={ink} strokeWidth={3} />
-        </G>
-      );
     case 'partyhat':
       return (
         <G>
           <Path d="M76 8 L100 -38 L124 8 Z" fill={Colors.pink} stroke={ink} strokeWidth={3} strokeLinejoin="round" />
           <Line x1={88} y1={-14} x2={112} y2={-14} stroke={Colors.white} strokeWidth={4} />
           <Circle cx={100} cy={-40} r={7} fill={Colors.olive} stroke={ink} strokeWidth={3} />
+        </G>
+      );
+    case 'zzz':
+      // Three floating Z's, growing as they drift up and away.
+      return (
+        <G stroke={Colors.ink} strokeWidth={5} strokeLinecap="round" strokeLinejoin="round" fill="none">
+          <Path d="M134 -6 H148 L134 8 H148" />
+          <Path d="M156 -30 H174 L156 -12 H174" />
+          <Path d="M174 -58 H196 L174 -36 H196" />
+        </G>
+      );
+    case 'sleepmask':
+      // A sleep mask pushed up on the forehead.
+      return (
+        <G>
+          <Path d="M25 36 L48 34 M152 34 L175 36" stroke={ink} strokeWidth={3} strokeLinecap="round" />
+          <Path
+            d="M46 34 Q46 12 74 12 Q92 12 100 22 Q108 12 126 12 Q154 12 154 34 Q154 48 126 48 Q108 48 100 41 Q92 48 74 48 Q46 48 46 34 Z"
+            fill={Colors.olive}
+          />
+          <Path d="M62 30 Q74 22 86 30 M114 30 Q126 22 138 30" stroke={Colors.oliveSoft} strokeWidth={3} strokeLinecap="round" fill="none" />
+        </G>
+      );
+    case 'sunglasses':
+      return (
+        <G>
+          <Path d={`M${EYES[0] + 20} ${EYE_Y - 6} H${EYES[1] - 20} M${EYES[0] - 20} ${EYE_Y - 8} L36 ${EYE_Y - 14} M${EYES[1] + 20} ${EYE_Y - 8} L164 ${EYE_Y - 14}`} stroke={ink} strokeWidth={4} strokeLinecap="round" />
+          {EYES.map((cx) => (
+            <G key={cx}>
+              <Path d={`M${cx - 21} ${EYE_Y - 12} H${cx + 21} V${EYE_Y + 2} Q${cx + 21} ${EYE_Y + 16} ${cx} ${EYE_Y + 16} Q${cx - 21} ${EYE_Y + 16} ${cx - 21} ${EYE_Y + 2} Z`} fill={ink} />
+              <Path d={`M${cx - 12} ${EYE_Y - 5} L${cx - 5} ${EYE_Y - 5}`} stroke={Colors.white} strokeWidth={3} strokeLinecap="round" opacity={0.8} />
+            </G>
+          ))}
+        </G>
+      );
+    case 'sprout':
+      return (
+        <G>
+          <Path d="M100 2 Q98 -10 101 -22" stroke={Colors.olive} strokeWidth={5} strokeLinecap="round" fill="none" />
+          <Path d="M100 -14 Q86 -34 66 -28 Q78 -10 100 -14 Z" fill={Colors.olive} />
+          <Path d="M101 -20 Q114 -42 138 -38 Q128 -16 101 -20 Z" fill={Colors.olive} />
+        </G>
+      );
+    case 'beanie':
+      // A knitted beanie: ribbed brim, round crown, pom-pom.
+      return (
+        <G>
+          <Path d="M38 16 Q100 -20 162 16 Q160 -32 100 -34 Q40 -32 38 16 Z" fill={Colors.olive} />
+          <Path d="M32 32 Q100 -6 168 32 L164 14 Q100 -20 36 14 Z" fill={Colors.olive} />
+          <G stroke={Colors.oliveSoft} strokeWidth={3} strokeLinecap="round">
+            <Path d="M36 14 Q100 -20 164 14" fill="none" opacity={0.6} />
+            {[52, 68, 84, 100, 116, 132, 148].map((x) => {
+              // Follow the brim's top and bottom curves, a little inset.
+              const k = 1 - ((x - 100) / 66) ** 2;
+              return <Line key={x} x1={x} y1={14 - 17 * k + 4} x2={x} y2={32 - 19 * k - 4} />;
+            })}
+          </G>
+          <Circle cx={100} cy={-40} r={11} fill={Colors.white} />
+        </G>
+      );
+    case 'book':
+      // An open book held below the eyes.
+      return (
+        <G stroke={ink} strokeWidth={3} strokeLinejoin="round">
+          <Path d="M58 94 Q80 86 100 96 V118 Q80 108 58 116 Z" fill={Colors.white} />
+          <Path d="M142 94 Q120 86 100 96 V118 Q120 108 142 116 Z" fill={Colors.white} />
+          <Path d="M68 98 Q80 94 92 99 M68 105 Q80 101 92 106 M108 99 Q120 94 132 98 M108 106 Q120 101 132 105" stroke={Colors.blue} strokeWidth={2.5} strokeLinecap="round" fill="none" />
         </G>
       );
     case 'cup':

@@ -2,7 +2,7 @@ import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { AppText } from '@/components/app-text';
-import { Dome } from '@/components/dome';
+import { Dome, type DomeAccessory, type DomeMood } from '@/components/dome';
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { ruleAppsLabel } from '@/features/locks/model';
 import { useLocks } from '@/features/locks/store';
@@ -31,20 +31,37 @@ export function useDayEditor(notes: Note[], day: string) {
 
 type Editor = ReturnType<typeof useDayEditor>;
 
+/** The dome's looks for a day with no tasks; each day picks one, so it changes day to day. */
+const FREE_DAY_LOOKS: { mood: DomeMood; accessory: DomeAccessory }[] = [
+  { mood: 'resting', accessory: 'zzz' },
+  { mood: 'resting', accessory: 'sleepmask' },
+  { mood: 'awake', accessory: 'sunglasses' },
+  { mood: 'happy', accessory: 'sprout' },
+  { mood: 'resting', accessory: 'beanie' },
+  { mood: 'awake', accessory: 'book' },
+];
+
+function freeDayLook(day: string) {
+  let hash = 0;
+  for (const ch of day) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return FREE_DAY_LOOKS[hash % FREE_DAY_LOOKS.length];
+}
+
 /** One small card for the day's state: a dome, done / total and what stays locked. */
 export function DayStatus({ notes, day, isToday }: { notes: Note[]; day: string; isToday: boolean }) {
   const tasks = dayTasks(notes, day);
   const done = tasks.filter((t) => t.done).length;
   const empty = tasks.length === 0;
   const complete = !empty && done === tasks.length;
+  const look = empty ? freeDayLook(day) : complete ? ({ mood: 'happy', accessory: 'partyhat' } as const) : ({ mood: 'awake', accessory: 'gradcap' } as const);
 
   return (
     <View style={styles.status}>
       <View style={styles.domeSlot}>
         <Dome
           width={76}
-          mood={empty ? 'resting' : complete ? 'happy' : 'awake'}
-          accessory={empty ? 'nightcap' : complete ? 'partyhat' : 'gradcap'}
+          mood={look.mood}
+          accessory={look.accessory}
         />
       </View>
       <View style={styles.statusText}>
