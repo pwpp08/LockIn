@@ -15,6 +15,7 @@ import { PALETTE, colorOf, useCategoryNames } from './categories';
 import {
   IMPORTANCE_LABEL,
   canIndent,
+  formatTimeRange,
   groupRange,
   indentOf,
   moveGroup,
@@ -352,6 +353,13 @@ function BlockRow({
         onBlur={onBlur}
         style={[textStyle, styles.input, { minHeight: Math.max(textStyle.lineHeight, 32) }, isTask && block.done && styles.done]}
       />
+      {isTask && typeof block.start === 'number' && !focused && (
+        <View style={[styles.timeWrap, { height: Math.max(textStyle.lineHeight, 32) }]}>
+          <AppText variant="small" color="inkMuted" style={styles.time}>
+            {formatTimeRange(block)}
+          </AppText>
+        </View>
+      )}
       {focused && (
         <Pressable accessibilityRole="button" accessibilityLabel="Sor törlése" onPress={onRemove} hitSlop={6} style={styles.remove}>
           <Svg width={14} height={14} viewBox="0 0 14 14">
@@ -489,6 +497,8 @@ const styles = StyleSheet.create({
   checkWrap: { justifyContent: 'center', marginRight: 4 },
   input: { flex: 1, color: Colors.ink, padding: 0, margin: 0, paddingVertical: 4, textAlignVertical: 'top' },
   done: { color: Colors.inkMuted, textDecorationLine: 'line-through' },
+  timeWrap: { justifyContent: 'center' },
+  time: { fontVariant: ['tabular-nums'] },
   remove: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   sticky: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   webDock: { position: 'absolute', left: 0, right: 0, bottom: TabBarSpace - 8, alignItems: 'center', paddingHorizontal: Spacing.md },

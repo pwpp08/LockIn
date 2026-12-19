@@ -8,6 +8,7 @@ import { PillButton } from '@/components/pill-button';
 import { Screen } from '@/components/screen';
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { DayLines, DayStatus, TOOLBAR_SPACE, useDayEditor } from '@/features/notes/day-page';
+import { DayTimeline } from '@/features/notes/day-timeline';
 import { dayPage, dayStatuses, overdueTasks } from '@/features/notes/model';
 import { NotesStore, useNotes } from '@/features/notes/store';
 import { WEEKDAYS_SHORT, addDays, dayKey, formatLongDay, formatRelativeDay, isSameDay, parseDayKey } from '@/lib/dates';
@@ -149,6 +150,8 @@ export default function TodayScreen() {
           />
         </View>
       )}
+
+      <DayTimeline notes={notes} day={selectedKey} isToday={isToday} />
     </Screen>
   );
 }

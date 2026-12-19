@@ -17,6 +17,10 @@ export type Block = {
   indent?: number;
   /** Category colour key (see categories.ts); missing or null for none. */
   color?: string | null;
+  /** Day plan: when the task is planned, in minutes from midnight. Missing or null for unplanned. */
+  start?: number | null;
+  /** When it should be done, in minutes from midnight; null for "around then" (only a start). */
+  end?: number | null;
 };
 
 export type Note = {
@@ -137,6 +141,48 @@ export function sortByImportance(blocks: Block[]): Block[] {
   }
   flush();
   return out;
+}
+
+/** A task planned into the day (it has a start time on the timeline). */
+export const isTimed = (block: Block) => isTask(block) && typeof block.start === 'number';
+
+/** "9:00" for 540. */
+export function formatMinutes(minutes: number): string {
+  const m = ((Math.round(minutes) % 1440) + 1440) % 1440;
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+}
+
+/** "9:00–10:30", or "kb. 9:00" when only a start is set. */
+export function formatTimeRange(block: Pick<Block, 'start' | 'end'>): string {
+  if (typeof block.start !== 'number') return '';
+  if (typeof block.end !== 'number') return `kb. ${formatMinutes(block.start)}`;
+  return `${formatMinutes(block.start)}–${block.end >= 1440 ? '24:00' : formatMinutes(block.end)}`;
+}
+
+/**
+ * Puts a day's tasks in the order they're planned: inside each run of consecutive
+ * tasks, timed tasks (with their subtasks) come first by start time, then the rest
+ * in their old order. Notes between lists stay where they are.
+ */
+export function sortByTime(blocks: Block[]): Block[] {
+  const out: Block[] = [];
+  let i = 0;
+  while (i < blocks.length) {
+    if (!isTask(blocks[i])) {
+      out.push(blocks[i++]);
+      continue;
+    }
+    const groups: Block[][] = [];
+    while (i < blocks.length && isTask(blocks[i])) {
+      const [start, end] = groupRange(blocks, i);
+      groups.push(blocks.slice(start, end));
+      i = end;
+    }
+    const timed = groups.filter((g) => isTimed(g[0])).sort((a, b) => (a[0].start ?? 0) - (b[0].start ?? 0));
+    const rest = groups.filter((g) => !isTimed(g[0]));
+    out.push(...timed.flat(), ...rest.flat());
+  }
+  return normalizeIndents(out);
 }
 
 const hasText = (block: Block) => block.text.trim() !== '';
