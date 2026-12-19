@@ -1,0 +1,125 @@
+# Builds the Android APK in the cloud.
+#
+# - Every push / pull request: builds a release APK and attaches it to the run
+#   as the "lockin-apk" artifact (Actions → run → Artifacts).
+# - Actions → "Android APK" → Run workflow, with a version (e.g. 1.2.0): also
+#   bumps app.json, commits it to main and publishes a GitHub release with
+#   lockin.apk, which the app's updater (Beállítások → Frissítés) picks up.
+#   This is what scripts/release.ps1 does on a PC.
+#
+# Signing: the APK must be signed with keys/lockin.keystore, or Android refuses
+# to install it over the app already on the phone. Store that file as the
+# repository secret LOCKIN_KEYSTORE_BASE64 (base64 of the file). Without it the
+# build still runs, with a throwaway key, but it can't be released.
+name: Android APK
+
+on:
+  push:
+    branches: [main, 'claude/**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Új verzió (pl. 1.2.0). Üresen csak buildel, nem ad ki.'
+        required: false
+        default: ''
+      notes:
+        description: 'Mi változott (a kiadás leírása)'
+        required: false
+        default: ''
+
+concurrency:
+  group: android-${{ github.ref }}-${{ inputs.version }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_NOTES: ${{ inputs.notes }}
+      NODE_ENV: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.LOCKIN_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p keys
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > keys/lockin.keystore
+            echo "SIGNED=real" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No LOCKIN_KEYSTORE_BASE64 secret: signing with a throwaway key. This APK won't install over the app already on the phone."
+            keytool -genkeypair -keystore keys/lockin.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "SIGNED=throwaway" >> "$GITHUB_ENV"
+          fi
+
+      - name: Bump version
+        if: env.RELEASE_VERSION != ''
+        run: |
+          if [ "$SIGNED" != real ]; then
+            echo "::error::Kiadáshoz kell a LOCKIN_KEYSTORE_BASE64 secret."; exit 1
+          fi
+          node -e '
+            const fs = require("fs");
+            const app = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            app.expo.version = process.env.RELEASE_VERSION;
+            app.expo.android.versionCode = (app.expo.android.versionCode || 0) + 1;
+            fs.writeFileSync("app.json", JSON.stringify(app, null, 2) + "\n");
+            console.log(`Version ${app.expo.version} (code ${app.expo.android.versionCode})`);
+          '
+
+      - run: npm ci
+
+      - name: Prebuild
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --console=plain
+
+      - name: Collect APK
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk dist/lockin.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lockin-apk
+          path: dist/lockin.apk
+          retention-days: 30
+
+      - name: Commit version and publish release
+        if: env.RELEASE_VERSION != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app.json
+          git commit -m "Release $RELEASE_VERSION"
+          git push origin HEAD:${GITHUB_REF_NAME}
+          gh release create "v$RELEASE_VERSION" dist/lockin.apk \
+            --target "$(git rev-parse HEAD)" \
+            --title "LockIn $RELEASE_VERSION" \
+            --notes "${RELEASE_NOTES:-LockIn $RELEASE_VERSION}"
