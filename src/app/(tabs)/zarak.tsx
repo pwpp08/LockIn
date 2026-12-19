@@ -34,12 +34,12 @@ export default function LocksScreen() {
   return <Locks blocker={AppBlocker} />;
 }
 
-type Setup = { service: boolean; notifications: boolean; battery: boolean };
+type Setup = { usage: boolean; overlay: boolean; battery: boolean };
 
 function readSetup(blocker: Blocker): Setup {
   return {
-    service: blocker.isServiceEnabled(),
-    notifications: blocker.isNotificationAccessEnabled(),
+    usage: blocker.hasUsageAccess(),
+    overlay: blocker.canCoverApps(),
     battery: blocker.isBatteryUnrestricted(),
   };
 }
@@ -62,7 +62,7 @@ function Locks({ blocker }: { blocker: Blocker }) {
   }, [refresh]);
 
   const emergencyIndex = Math.max(0, EMERGENCY_STEPS.indexOf(settings.emergencyMinutes));
-  const allSet = setup.service && setup.notifications && setup.battery;
+  const allSet = setup.usage && setup.overlay && setup.battery;
 
   return (
     <Screen>
@@ -79,18 +79,18 @@ function Locks({ blocker }: { blocker: Blocker }) {
         <View style={styles.card}>
           <AppText variant="heading">Még be kell állítani</AppText>
           <SetupStep
-            done={setup.service}
-            title="Zárolás"
-            detail="Kisegítő lehetőségek → Telepített alkalmazások → „LockIn – alkalmazászár” → be."
+            done={setup.usage}
+            title="Használati hozzáférés"
+            detail="Ebből látja a LockIn, melyik app van előtérben. Keresd meg a LockInt, és kapcsold be."
             action="Megnyitás"
-            onPress={() => blocker.openAccessibilitySettings()}
+            onPress={() => blocker.openUsageAccessSettings()}
           />
           <SetupStep
-            done={setup.notifications}
-            title="Értesítések elrejtése"
-            detail="Amíg egy app zárva van, az értesítései sem jönnek át. Kapcsold be: „LockIn – értesítések elrejtése”."
+            done={setup.overlay}
+            title="Megjelenítés más appok felett"
+            detail="Ezzel tudja a LockIn letakarni a zárolt appot. Kapcsold be: „Megjelenítés más alkalmazások felett”."
             action="Megnyitás"
-            onPress={() => blocker.openNotificationAccessSettings()}
+            onPress={() => blocker.openOverlaySettings()}
           />
           <SetupStep
             done={setup.battery}
@@ -99,15 +99,6 @@ function Locks({ blocker }: { blocker: Blocker }) {
             action="Engedélyezés"
             onPress={() => blocker.requestBatteryUnrestricted()}
           />
-          {!(setup.service && setup.notifications) && (
-            <AppText variant="small" color="inkMuted" style={styles.divided}>
-              Ha a kapcsoló szürke és nem engedi: Alkalmazásinfó → ⋮ menü → „Korlátozott beállítások engedélyezése”,
-              majd próbáld újra.
-            </AppText>
-          )}
-          {!(setup.service && setup.notifications) && (
-            <PillButton label="Alkalmazásinfó" kind="outline" onPress={() => blocker.openAppDetails()} />
-          )}
         </View>
       )}
 

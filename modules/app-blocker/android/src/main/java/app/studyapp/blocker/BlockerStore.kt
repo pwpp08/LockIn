@@ -32,7 +32,7 @@ internal data class Decision(val rule: LockRule, val reason: BlockReason)
 
 /**
  * Lock state shared between the JS side (which knows the tasks and rules) and the
- * accessibility service (which enforces them even when the JS app is not running).
+ * monitor service (which enforces them even when the JS app is not running).
  * The JS side writes JSON; usage minutes and emergency unlocks are kept here.
  */
 internal object BlockerStore {
@@ -43,7 +43,6 @@ internal object BlockerStore {
   private const val KEY_EMERGENCY_LOG = "emergency_log"
   private const val PREFIX_USAGE = "usage_"
   private const val PREFIX_EMERGENCY = "emergency_until_"
-  private const val PREFIX_HIDDEN = "hidden_"
   private const val MONTH_MS = 30L * 24 * 60 * 60 * 1000
 
   private var cachedConfigRaw: String? = null
@@ -131,18 +130,6 @@ internal object BlockerStore {
     if (ms <= 0) return
     val total = usedMs(context, ruleId) + ms
     prefs(context).edit().putString(PREFIX_USAGE + ruleId, "${dayKey()}|$total").apply()
-  }
-
-  // --- Notifications hidden while an app is locked, per app per day ---
-
-  fun hiddenToday(context: Context, pkg: String): Int {
-    val raw = prefs(context).getString(PREFIX_HIDDEN + pkg, null) ?: return 0
-    val parts = raw.split('|')
-    return if (parts.getOrNull(0) == dayKey()) parts.getOrNull(1)?.toIntOrNull() ?: 0 else 0
-  }
-
-  fun addHidden(context: Context, pkg: String) {
-    prefs(context).edit().putString(PREFIX_HIDDEN + pkg, "${dayKey()}|${hiddenToday(context, pkg) + 1}").apply()
   }
 
   // --- Emergency unlocks ---

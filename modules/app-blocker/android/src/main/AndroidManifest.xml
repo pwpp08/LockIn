@@ -9,34 +9,35 @@
   <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
   <!-- The timer rings and vibrates right when a segment ends, even in deep sleep. -->
   <uses-permission android:name="android.permission.VIBRATE" />
+  <!-- Locking: which app is in front (Usage Access), and covering it from the background. -->
+  <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <!-- Updates: hands a newer APK from GitHub to the system installer. -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
   <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
   <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 
   <application>
+    <!-- No accessibility service or notification listener: Play Protect blocks sideloaded
+         apps that declare them, unless Play Protect is turned off. -->
     <service
-      android:name="app.studyapp.blocker.BlockerAccessibilityService"
-      android:label="@string/app_blocker_label"
-      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-      android:exported="true">
-      <intent-filter>
-        <action android:name="android.accessibilityservice.AccessibilityService" />
-      </intent-filter>
-      <meta-data
-        android:name="android.accessibilityservice"
-        android:resource="@xml/app_blocker_service" />
+      android:name="app.studyapp.blocker.BlockerMonitorService"
+      android:exported="false"
+      android:foregroundServiceType="specialUse">
+      <property
+        android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+        android:value="App blocker: watches the foreground app to cover apps the user locked until their tasks are done." />
     </service>
 
-    <service
-      android:name="app.studyapp.blocker.BlockerNotificationService"
-      android:label="@string/app_blocker_notifications_label"
-      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
-      android:exported="true">
+    <receiver android:name="app.studyapp.blocker.BlockerBootReceiver" android:exported="false">
       <intent-filter>
-        <action android:name="android.service.notification.NotificationListenerService" />
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
       </intent-filter>
-    </service>
+    </receiver>
 
     <provider
       android:name="app.studyapp.blocker.UpdateFileProvider"

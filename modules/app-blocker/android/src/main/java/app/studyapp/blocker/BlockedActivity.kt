@@ -96,10 +96,6 @@ class BlockedActivity : Activity() {
         MUTED,
       ).apply { setPadding(0, dp(14), 0, dp(24)) },
     )
-    val hidden = blockedPackage?.let { BlockerStore.hiddenToday(this, it) } ?: 0
-    if (hidden > 0) {
-      body.addView(text("Ma $hidden értesítését elrejtettük. Amit hozott, az appban megtalálod.", 15f, MUTED).apply { setPadding(0, 0, 0, dp(20)) })
-    }
 
     if (total > 0) {
       body.addView(text("$done / $total kész", 15f, MUTED, bold = true).apply { setPadding(0, 0, 0, dp(10)) })
