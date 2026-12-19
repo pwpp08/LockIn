@@ -58,6 +58,10 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # plugins/with-modern-cmake.js pins this CMake version; the runner doesn't ship it.
+      - name: CMake for the native build
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.31.6" > /dev/null
+
       - name: Signing key
         env:
           KEYSTORE_B64: ${{ secrets.LOCKIN_KEYSTORE_BASE64 }}
