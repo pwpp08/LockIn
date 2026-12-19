@@ -9,7 +9,9 @@ import { CheckBox } from '@/components/check-box';
 import { Screen } from '@/components/screen';
 import { SortableList } from '@/components/sortable-list';
 import { Colors, Radius, Spacing, Type } from '@/constants/theme';
-import { MonthGrid, dayMarks, monthCells } from '@/features/calendar/month-grid';
+import { EventSheet, type EventDraft } from '@/features/calendar/event-sheet';
+import { eventsOn, useEvents, type CalendarEvent } from '@/features/calendar/events';
+import { MonthGrid, dayMarks, monthCells, type DayRange } from '@/features/calendar/month-grid';
 import { PALETTE, colorOf, setCategoryName, useCategoryNames } from '@/features/notes/categories';
 import { dayPage, indentOf, isTask, moveGroup, normalizeIndents, toggleDone, type Block } from '@/features/notes/model';
 import { NotesStore, getDayPage, useNotes } from '@/features/notes/store';
@@ -30,6 +32,10 @@ export default function CalendarScreen() {
   const [month, setMonth] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
   const [selected, setSelected] = useState(() => dayKey(today));
   const [editingCategories, setEditingCategories] = useState(false);
+  const events = useEvents();
+  const [range, setRange] = useState<DayRange | null>(null);
+  const [draft, setDraft] = useState<EventDraft | null>(null);
+  const dayEvents = eventsOn(events, selected);
 
   const cells = monthCells(month);
   const gridRef = useAnimatedRef<View>();
@@ -118,7 +124,17 @@ export default function CalendarScreen() {
           marks={dayMarks(notes)}
           gridRef={gridRef}
           hovered={hovered}
+          events={events}
+          range={range}
+          onRangeChange={setRange}
+          onRangeEnd={(r) => {
+            setRange(r);
+            setDraft({ range: r });
+          }}
         />
+        <AppText variant="small" color="inkMuted" style={styles.hint}>
+          {range ? rangeLabel(range) : 'Tartsd nyomva egy napot, és húzd tovább több naphoz: így adsz hozzá eseményt.'}
+        </AppText>
       </View>
 
       <View style={styles.card}>
@@ -127,7 +143,9 @@ export default function CalendarScreen() {
             <AppText variant="heading">{capitalize(formatLongDay(parseDayKey(selected)))}</AppText>
             <AppText variant="small" color="inkMuted">
               {tasks.length === 0
-                ? 'Nincs feladat erre a napra.'
+                ? dayEvents.length > 0
+                  ? 'Nincs feladat erre a napra.'
+                  : 'Nincs feladat vagy esemény erre a napra.'
                 : `${tasks.filter((t) => t.done).length} / ${tasks.length} kész · húzd a pöttyöknél egy másik napra`}
             </AppText>
           </View>
@@ -135,6 +153,13 @@ export default function CalendarScreen() {
             <AppText variant="small">Megnyitás</AppText>
           </Pressable>
         </View>
+        {dayEvents.length > 0 && (
+          <View style={styles.events}>
+            {dayEvents.map((e) => (
+              <EventRow key={e.id} event={e} day={selected} onPress={() => setDraft({ event: e })} />
+            ))}
+          </View>
+        )}
         <View style={styles.list}>
           <SortableList
             items={tasks}
@@ -157,7 +182,48 @@ export default function CalendarScreen() {
           />
         </View>
       </View>
+      <EventSheet
+        draft={draft}
+        onClose={() => {
+          setDraft(null);
+          setRange(null);
+        }}
+      />
     </Screen>
+  );
+}
+
+function rangeLabel(range: DayRange): string {
+  const days = Math.round((parseDayKey(range.end).getTime() - parseDayKey(range.start).getTime()) / 86_400_000) + 1;
+  return days === 1 ? '1 nap kijelölve' : `${days} nap kijelölve`;
+}
+
+/** One of the day's events: its colour, title and time (or which day of several it is). */
+function EventRow({ event, day, onPress }: { event: CalendarEvent; day: string; onPress(): void }) {
+  const multi = event.start !== event.end;
+  const when = event.allDay
+    ? multi
+      ? `Egész napos · ${formatLongDay(parseDayKey(event.start))} – ${formatLongDay(parseDayKey(event.end))}`
+      : 'Egész napos'
+    : multi
+      ? day === event.start
+        ? `${event.startTime} kezdés`
+        : day === event.end
+          ? `${event.endTime} vége`
+          : 'Egész nap'
+      : `${event.startTime} – ${event.endTime}`;
+  return (
+    <Pressable accessibilityRole="button" accessibilityHint="Szerkesztés" onPress={onPress} style={styles.eventRow}>
+      <View style={[styles.eventStripe, { backgroundColor: colorOf(event.color) ?? Colors.blue }]} />
+      <View style={styles.flex}>
+        <AppText variant="bodyStrong" numberOfLines={1}>
+          {event.title.trim() || 'Névtelen esemény'}
+        </AppText>
+        <AppText variant="small" color="inkMuted">
+          {when}
+        </AppText>
+      </View>
+    </Pressable>
   );
 }
 
@@ -249,6 +315,20 @@ const styles = StyleSheet.create({
   },
   dayHead: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, paddingHorizontal: Spacing.xs },
   list: { marginLeft: -Spacing.xs },
+  hint: { textAlign: 'center' },
+  events: { gap: Spacing.xs },
+  eventRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    minHeight: 48,
+    paddingVertical: 6,
+    paddingRight: Spacing.sm,
+    borderRadius: 12,
+    backgroundColor: Colors.surfaceHigh,
+    overflow: 'hidden',
+  },
+  eventStripe: { width: 5, alignSelf: 'stretch' },
   taskRow: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: Colors.surface, minHeight: 44 },
   taskText: { flex: 1, paddingVertical: 6 },
   done: { textDecorationLine: 'line-through' },
