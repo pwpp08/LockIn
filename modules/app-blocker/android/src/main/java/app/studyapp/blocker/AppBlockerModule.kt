@@ -97,6 +97,9 @@ class AppBlockerModule : Module() {
     // "Display over other apps": lets the blocker put its screen over a locked app.
     Function("canCoverApps") { BlockerMonitorService.canCover(context) }
 
+    // Whether the monitor service is alive right now: without it nothing gets covered.
+    Function("isMonitorRunning") { BlockerMonitorService.running }
+
     Function("openOverlaySettings") {
       startSettings(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
     }

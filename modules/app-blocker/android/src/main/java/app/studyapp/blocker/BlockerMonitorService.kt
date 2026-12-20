@@ -44,6 +44,8 @@ class BlockerMonitorService : Service() {
 
   /** Usage events up to this time (wall clock) have been read. */
   private var readUntil = 0L
+  /** Timestamp of the newest foreground event handled, so the overlapping window doesn't replay it. */
+  private var lastEventAt = 0L
   private var polling = false
   private var nextRecheckAt = Long.MAX_VALUE
 
@@ -75,6 +77,7 @@ class BlockerMonitorService : Service() {
 
   override fun onCreate() {
     super.onCreate()
+    running = true
     usage = getSystemService(UsageStatsManager::class.java)
     goForeground()
     val filter = IntentFilter().apply {
@@ -93,6 +96,7 @@ class BlockerMonitorService : Service() {
   }
 
   override fun onDestroy() {
+    running = false
     stopPolling()
     handler.removeCallbacks(dndTick)
     DndController.release(this)
@@ -109,6 +113,7 @@ class BlockerMonitorService : Service() {
     polling = true
     // Catch up on the last few seconds, so the app in front right now is known.
     readUntil = System.currentTimeMillis() - CATCH_UP_MS
+    lastEventAt = 0L
     handler.post(tick)
   }
 
@@ -139,12 +144,19 @@ class BlockerMonitorService : Service() {
     val now = System.currentTimeMillis()
     var latest: String? = null
     try {
-      val events = usage.queryEvents(readUntil, now)
+      // Android can log an event a moment after its timestamp, so a window that starts
+      // exactly where the last one ended would miss it for good (and the locked app would
+      // stay open). Look back a little and skip what was already handled.
+      val events = usage.queryEvents(readUntil - OVERLAP_MS, now)
       val event = UsageEvents.Event()
       while (events.hasNextEvent()) {
         events.getNextEvent(event)
         // MOVE_TO_FOREGROUND, called ACTIVITY_RESUMED from Android 10 (same value).
-        if (event.eventType == 1) latest = event.packageName
+        if (event.eventType != 1 || event.timeStamp <= lastEventAt) continue
+        val name = event.packageName
+        if (name == "com.android.systemui" || name == keyboardPackage()) continue
+        latest = name
+        lastEventAt = event.timeStamp
       }
     } catch (_: Exception) {
       // Usage Access was taken away: nothing to read until it's back.
@@ -152,7 +164,7 @@ class BlockerMonitorService : Service() {
     readUntil = now
 
     val pkg = latest
-    if (pkg != null && pkg != "com.android.systemui" && pkg != keyboardPackage()) onForeground(pkg)
+    if (pkg != null) onForeground(pkg)
     else if (SystemClock.elapsedRealtime() >= nextRecheckAt) foreground?.let { evaluate(it) }
   }
 
@@ -176,6 +188,9 @@ class BlockerMonitorService : Service() {
     val decision = BlockerStore.decide(this, pkg, ongoingMs())
     if (decision != null) {
       cover(pkg, decision)
+      // Android can drop a start from the background without an error. Until the cover's own
+      // foreground event arrives, the locked app is still in front: try again shortly.
+      nextRecheckAt = SystemClock.elapsedRealtime() + COVER_RETRY_MS
       return
     }
     // Still open: look again soon, for a running-out time budget, a start time or an expiring emergency unlock.
@@ -257,6 +272,12 @@ class BlockerMonitorService : Service() {
     private const val POLL_MS = 700L
     private const val RECHECK_MS = 30_000L
     private const val CATCH_UP_MS = 10_000L
+    private const val OVERLAP_MS = 3_000L
+    private const val COVER_RETRY_MS = 1_500L
+
+    /** Whether the monitor is alive in this process, for the "is it really locking?" check. */
+    @Volatile var running = false
+      private set
     private const val DND_CHECK_MS = 60_000L
 
     fun hasUsageAccess(context: Context): Boolean {
