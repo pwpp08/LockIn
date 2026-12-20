@@ -5,15 +5,20 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Base64
 import androidx.core.content.FileProvider
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -124,6 +129,23 @@ class AppBlockerModule : Module() {
         .distinctBy { it.first }
         .sortedWith { a, b -> collator.compare(a.second, b.second) }
         .map { (pkg, label) -> mapOf("packageName" to pkg, "label" to label) }
+    }
+
+    // An app's launcher icon as a PNG data URI (null when the app is gone), for the lock cards and the picker.
+    Function("getAppIcon") { packageName: String, size: Int ->
+      try {
+        val drawable = context.packageManager.getApplicationIcon(packageName)
+        val px = size.coerceIn(16, 256)
+        val bitmap = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+        drawable.setBounds(0, 0, px, px)
+        drawable.draw(Canvas(bitmap))
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        bitmap.recycle()
+        "data:image/png;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+      } catch (_: PackageManager.NameNotFoundException) {
+        null
+      }
     }
 
     // Rules switched on or off: the monitor service starts or stops with them.

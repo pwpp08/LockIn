@@ -13,6 +13,7 @@ import { PillButton } from '@/components/pill-button';
 import { Colors, MaxContentWidth, Radius, Spacing, Type } from '@/constants/theme';
 import { confirmAction } from '@/lib/confirm';
 
+import { AppIcon } from './app-icon';
 import { minutesOfDay, type LockMode, type LockRule } from './model';
 import { LocksStore, useLocks } from './store';
 import { useRuleStates } from './sync';
@@ -146,6 +147,7 @@ function AppPicker({ rule, onChange }: { rule: LockRule; onChange(patch: Partial
         {matches.slice(0, SHOWN_APPS).map((app) => (
           <Pressable key={app.packageName} onPress={() => toggle(app)} style={styles.appRow}>
             <CheckBox checked={selected.has(app.packageName)} onToggle={() => toggle(app)} label={app.label} size={24} />
+            <AppIcon packageName={app.packageName} label={app.label} size={28} />
             <AppText style={styles.flex} numberOfLines={1}>
               {app.label}
             </AppText>

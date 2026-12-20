@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Switch, View } from 'react-native';
 
 import AppBlocker from '@modules/app-blocker';
@@ -12,10 +12,34 @@ import { Colors, Radius, Spacing } from '@/constants/theme';
 import { ruleAppsLabel, ruleModeLabel } from '@/features/locks/model';
 import { LocksStore, useLocks } from '@/features/locks/store';
 import { useRuleStates, type RuleState } from '@/features/locks/sync';
+import { AppIconStack } from '@/features/locks/app-icon';
+import { loadJson, saveJson } from '@/lib/kv';
 
 type Blocker = NonNullable<typeof AppBlocker>;
 
 const EMERGENCY_STEPS = [5, 10, 15, 20, 30];
+const USAGE_TRIED_KEY = 'locks.usageTried.v1';
+
+/** The names Android settings use, in the phone's language (Hungarian or English). */
+const SWITCH_LABELS = deviceIsHungarian()
+  ? {
+      usage: 'Használati adatokhoz való hozzáférés engedélyezése',
+      overlay: 'Megjelenítés más alkalmazások felett',
+      restricted: 'Korlátozott beállítások engedélyezése',
+    }
+  : {
+      usage: 'Permit access to app usage data',
+      overlay: 'Allow display over other apps',
+      restricted: 'Allow restricted settings',
+    };
+
+function deviceIsHungarian(): boolean {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase().startsWith('hu');
+  } catch {
+    return false;
+  }
+}
 
 export default function LocksScreen() {
   if (!AppBlocker) {
@@ -48,6 +72,8 @@ function readSetup(blocker: Blocker): Setup {
 function Locks({ blocker }: { blocker: Blocker }) {
   const [setup, setSetup] = useState(() => readSetup(blocker));
   const [emergencies, setEmergencies] = useState(() => countThisWeek(blocker.getEmergencyLog()));
+  // Once Usage access was opened and is still off, Android most likely blocked it as a restricted setting.
+  const [usageTried, setUsageTried] = useState(() => loadJson<boolean>(USAGE_TRIED_KEY) === true);
   const { settings } = useLocks();
   const states = useRuleStates();
 
@@ -82,14 +108,21 @@ function Locks({ blocker }: { blocker: Blocker }) {
           <SetupStep
             done={setup.usage}
             title="Használati hozzáférés"
-            detail="Ebből látja a LockIn, melyik app van előtérben. Keresd meg a LockInt, és kapcsold be."
+            detail="Ebből látja a LockIn, melyik app van előtérben."
+            toggleLabel={SWITCH_LABELS.usage}
             action="Megnyitás"
-            onPress={() => blocker.openUsageAccessSettings()}
-          />
+            onPress={() => {
+              setUsageTried(true);
+              saveJson(USAGE_TRIED_KEY, true);
+              blocker.openUsageAccessSettings();
+            }}>
+            <RestrictedHelp open={usageTried} onOpenAppInfo={() => blocker.openAppDetails()} />
+          </SetupStep>
           <SetupStep
             done={setup.overlay}
             title="Megjelenítés más appok felett"
-            detail="Ezzel tudja a LockIn letakarni a zárolt appot. Kapcsold be: „Megjelenítés más alkalmazások felett”."
+            detail="Ezzel tudja a LockIn letakarni a zárolt appot."
+            toggleLabel={SWITCH_LABELS.overlay}
             action="Megnyitás"
             onPress={() => blocker.openOverlaySettings()}
           />
@@ -191,41 +224,114 @@ function SetupStep({
   done,
   title,
   detail,
+  toggleLabel,
   action,
   onPress,
+  children,
 }: {
   done: boolean;
   title: string;
   detail: string;
+  /** The switch to turn on in Android settings, shown as it looks there. */
+  toggleLabel?: string;
   action: string;
   onPress(): void;
+  children?: ReactNode;
 }) {
   return (
-    <View style={[styles.row, styles.divided, styles.stepRow]}>
-      <View style={[styles.stepMark, done && styles.stepMarkDone]}>
-        {done && (
-          <AppText variant="small" color="onAccent">
-            ✓
+    <View style={[styles.divided, styles.stepBlock]}>
+      <View style={[styles.row, styles.stepRow]}>
+        <View style={[styles.stepMark, done && styles.stepMarkDone]}>
+          {done && (
+            <AppText variant="small" color="onAccent">
+              ✓
+            </AppText>
+          )}
+        </View>
+        <View style={styles.flex}>
+          <AppText variant="bodyStrong" color={done ? 'inkMuted' : 'ink'}>
+            {title}
           </AppText>
-        )}
-      </View>
-      <View style={styles.flex}>
-        <AppText variant="bodyStrong" color={done ? 'inkMuted' : 'ink'}>
-          {title}
-        </AppText>
+          {!done && (
+            <AppText variant="small" color="inkMuted">
+              {detail}
+            </AppText>
+          )}
+        </View>
         {!done && (
-          <AppText variant="small" color="inkMuted">
-            {detail}
-          </AppText>
+          <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.setupButton, pressed && styles.pressed]}>
+            <AppText variant="small" color="onAccent">
+              {action}
+            </AppText>
+          </Pressable>
         )}
       </View>
-      {!done && (
-        <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.setupButton, pressed && styles.pressed]}>
-          <AppText variant="small" color="onAccent">
-            {action}
+      {!done && toggleLabel && (
+        <View style={styles.stepBody}>
+          <AppText variant="small" color="inkMuted">
+            A gomb a LockIn saját oldalát nyitja meg. Ott ezt az egy kapcsolót kapcsold be, aztán lépj vissza:
           </AppText>
-        </Pressable>
+          <TogglePreview label={toggleLabel} />
+        </View>
       )}
+      {!done && children}
+    </View>
+  );
+}
+
+/** What the switch looks like in Android settings, so it's easy to spot there. */
+function TogglePreview({ label }: { label: string }) {
+  return (
+    <View style={styles.preview} accessibilityLabel={`Kapcsold be: ${label}`}>
+      <AppText variant="small" style={styles.flex}>
+        {label}
+      </AppText>
+      <View style={styles.previewTrack}>
+        <View style={styles.previewThumb} />
+      </View>
+    </View>
+  );
+}
+
+/** Sideloaded apps get "App was denied access" for Usage access until restricted settings are allowed. */
+function RestrictedHelp({ open: tried, onOpenAppInfo }: { open: boolean; onOpenAppInfo(): void }) {
+  const [asked, setOpen] = useState(false);
+  const open = tried || asked;
+
+  if (!open) {
+    return (
+      <Pressable accessibilityRole="button" onPress={() => setOpen(true)} style={styles.stepBody}>
+        <AppText variant="small" color="blue">
+          Szürke a kapcsoló, vagy „App was denied access” jön? →
+        </AppText>
+      </Pressable>
+    );
+  }
+  return (
+    <View style={[styles.stepBody, styles.help]}>
+      <AppText variant="bodyStrong">Szürke a kapcsoló?</AppText>
+      <AppText variant="small" color="inkMuted">
+        Az Android a nem Play Áruházból telepített appoknak elsőre letiltja ezt. Egyszer kell feloldani:
+      </AppText>
+      {[
+        'Nyomd meg lent az „Alkalmazásinfó” gombot.',
+        `Jobb felül a ⋮ menüben válaszd: „${SWITCH_LABELS.restricted}”, és erősítsd meg.`,
+        'Gyere vissza, és nyomd meg újra a Megnyitás gombot: most már be tudod kapcsolni.',
+      ].map((text, i) => (
+        <View key={i} style={styles.helpStep}>
+          <AppText variant="small" color="blue" style={styles.helpNum}>
+            {i + 1}.
+          </AppText>
+          <AppText variant="small" style={styles.flex}>
+            {text}
+          </AppText>
+        </View>
+      ))}
+      <AppText variant="small" color="inkMuted">
+        Ha nincs ilyen menüpont, előbb próbáld meg egyszer bekapcsolni a Megnyitás gombbal: a menüpont csak az
+        elutasítás után jelenik meg.
+      </AppText>
+      <PillButton label="Alkalmazásinfó" kind="outline" onPress={onOpenAppInfo} />
     </View>
   );
 }
@@ -249,6 +355,7 @@ function RuleCard({ state }: { state: RuleState }) {
       onPress={() => router.push({ pathname: '/zar/[id]', params: { id: rule.id } })}
       style={({ pressed }) => [styles.card, styles.ruleCard, pressed && styles.pressed]}>
       <View style={styles.row}>
+        <AppIconStack packages={rule.packages} names={rule.appNames} />
         <View style={styles.flex}>
           <AppText variant="heading" numberOfLines={1}>
             {rule.name.trim() || ruleAppsLabel(rule)}
@@ -314,8 +421,34 @@ const styles = StyleSheet.create({
   dot: { width: 12, height: 12, borderRadius: 6 },
   flex: { flex: 1 },
   badge: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: Radius.pill, backgroundColor: Colors.surfaceHigh },
-  badgeLocked: { backgroundColor: Colors.pink },
+  badgeLocked: { backgroundColor: Colors.blue },
   stepRow: { alignItems: 'flex-start' },
+  stepBlock: { gap: Spacing.sm },
+  stepBody: { marginLeft: 24 + Spacing.sm, gap: Spacing.sm },
+  preview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 18,
+    backgroundColor: Colors.surfaceHigh,
+    borderWidth: 1,
+    borderColor: Colors.blue,
+  },
+  previewTrack: {
+    width: 40,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: Colors.blue,
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+    paddingHorizontal: 3,
+  },
+  previewThumb: { width: 18, height: 18, borderRadius: 9, backgroundColor: Colors.onAccent },
+  help: { backgroundColor: Colors.blueMist, borderRadius: 16, padding: Spacing.md },
+  helpStep: { flexDirection: 'row', gap: 6 },
+  helpNum: { width: 16 },
   stepMark: {
     width: 24,
     height: 24,
