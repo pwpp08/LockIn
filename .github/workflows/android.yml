@@ -1,9 +1,10 @@
 # Builds the Android APK in the cloud.
 #
-# Runs only when started by hand: Actions → "Android APK" → Run workflow.
-# - Without a version: builds the APK and attaches it to the run as the
-#   "lockin-apk" artifact (Actions → run → Artifacts).
-# - With a version (e.g. 1.2.0): also
+# - Every push (main and claude/** branches) and Run workflow without a version:
+#   builds the APK and attaches it to the run as the "lockin-apk" artifact
+#   (Actions → run → Artifacts). Only the newest build matters: starting one
+#   cancels any build still running.
+# - Actions → "Android APK" → Run workflow with a version (e.g. 1.2.0): also
 #   bumps app.json, commits it to main and publishes a GitHub release with
 #   lockin.apk, which the app's updater (Beállítások → Frissítés) picks up.
 #   This is what scripts/release.ps1 does on a PC.
@@ -15,6 +16,8 @@
 name: Android APK
 
 on:
+  push:
+    branches: [main, 'claude/**']
   workflow_dispatch:
     inputs:
       version:
@@ -26,8 +29,10 @@ on:
         required: false
         default: ''
 
+# One build at a time: a new one cancels the build still running. Releases have
+# their own group, so a push never cancels a release halfway.
 concurrency:
-  group: android-${{ github.ref }}-${{ inputs.version }}
+  group: android-apk-${{ inputs.version != '' && 'release' || 'build' }}
   cancel-in-progress: true
 
 permissions:
