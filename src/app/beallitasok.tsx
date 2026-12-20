@@ -28,6 +28,7 @@ import {
   useAutoUpdate,
   useUpdateState,
 } from '@/features/update/updater';
+import { syncNow, useSyncStatus } from '@/features/sync/engine';
 import { useAuth } from '@/lib/auth';
 
 export default function SettingsScreen() {
@@ -167,7 +168,7 @@ function SyncCard() {
       <View style={styles.card}>
         <AppText variant="heading">Szinkronizálás</AppText>
         <AppText color="inkMuted">
-          Még nincs beállítva. Amíg nincs, minden csak ezen az eszközön van.
+          Még nincs beállítva. Amíg nincs, minden csak ezen az eszközön van, a telefon és a tablet nem látja egymást.
         </AppText>
       </View>
     );
@@ -186,6 +187,12 @@ function SyncCard() {
       <View style={styles.card}>
         <AppText variant="heading">Szinkronizálás be</AppText>
         <AppText color="inkMuted">Bejelentkezve: {auth.session.user.email}</AppText>
+        <SyncState />
+        <AppText variant="small" color="inkMuted">
+          A jegyzetek, a napok feladatai, a naptár, a sorozatok, a kategóriák és a tanulási idő megy át. A zárak eszközönként
+          külön vannak. A jegyzetbe tett kép csak azon az eszközön látszik, ahol betetted.
+        </AppText>
+        <PillButton label="Szinkronizálás most" onPress={() => syncNow()} />
         <PillButton label="Kijelentkezés" kind="outline" onPress={() => auth.signOut()} />
       </View>
     );
@@ -203,7 +210,10 @@ function SyncCard() {
   return (
     <View style={styles.card}>
       <AppText variant="heading">Szinkronizálás</AppText>
-      <AppText color="inkMuted">Jelentkezz be, hogy a telefon és a gép ugyanazt lássa.</AppText>
+      <AppText color="inkMuted">
+        Jelentkezz be ugyanazzal a fiókkal a telefonon és a tableten, és mindkettő ugyanazt látja. Ami eddig itt volt, megmarad, és
+        összeolvad a másik eszközével.
+      </AppText>
       <TextInput
         style={styles.input}
         placeholder="E-mail-cím"
@@ -230,7 +240,29 @@ function SyncCard() {
   );
 }
 
+function SyncState() {
+  const sync = useSyncStatus();
+  const at = sync.lastAt ? new Date(sync.lastAt).toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' }) : null;
+  const text =
+    sync.state === 'syncing'
+      ? 'Szinkronizálás…'
+      : sync.state === 'error'
+        ? sync.error
+        : at
+          ? `Szinkronban, utoljára ${at}`
+          : 'Indul…';
+  return (
+    <View style={styles.row}>
+      <View style={[styles.dot, { backgroundColor: sync.state === 'error' ? Colors.danger : sync.state === 'ok' ? Colors.olive : Colors.blue }]} />
+      <AppText variant="small" style={styles.flex}>
+        {text}
+      </AppText>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  dot: { width: 10, height: 10, borderRadius: 5 },
   header: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
   title: { flex: 1 },
   close: {

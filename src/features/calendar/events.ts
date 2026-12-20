@@ -4,6 +4,7 @@ import { PALETTE, colorKey } from '@/features/notes/categories';
 import { newId } from '@/features/notes/model';
 import { addDays, dayKey, parseDayKey } from '@/lib/dates';
 import { loadJson, saveJson } from '@/lib/kv';
+import { onSyncedChange } from '@/lib/kv-events';
 
 /**
  * A calendar event: one or more whole days (YYYY-MM-DD, `end` included), with
@@ -35,6 +36,11 @@ function subscribe(listener: () => void) {
     listeners.delete(listener);
   };
 }
+
+onSyncedChange<CalendarEvent[]>(KEY, (next) => {
+  events = next;
+  listeners.forEach((l) => l());
+});
 
 function commit(next: CalendarEvent[]) {
   events = next;

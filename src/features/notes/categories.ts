@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 import { loadJson, saveJson } from '@/lib/kv';
+import { onSyncedChange } from '@/lib/kv-events';
 
 /**
  * Task colours. Each can carry a category name she writes in ("Edzés", "Suli"),
@@ -55,6 +56,11 @@ function subscribe(listener: () => void) {
     listeners.delete(listener);
   };
 }
+
+onSyncedChange<Record<string, string>>(KEY, (next) => {
+  names = migrateNames(next);
+  listeners.forEach((l) => l());
+});
 
 export function useCategoryNames(): Record<string, string> {
   return useSyncExternalStore(subscribe, () => names, () => names);
