@@ -21,6 +21,8 @@ export type CalendarEvent = {
   /** "HH:MM" on the end day; null when all-day. */
   endTime: string | null;
   color: string;
+  /** Muted on Napirend: drawn faint and left out of the "next up" countdown. */
+  muted?: boolean;
   createdAt: number;
 };
 
