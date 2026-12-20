@@ -1,8 +1,9 @@
 # Builds the Android APK in the cloud.
 #
-# - Every push / pull request: builds a release APK and attaches it to the run
-#   as the "lockin-apk" artifact (Actions → run → Artifacts).
-# - Actions → "Android APK" → Run workflow, with a version (e.g. 1.2.0): also
+# Runs only when started by hand: Actions → "Android APK" → Run workflow.
+# - Without a version: builds the APK and attaches it to the run as the
+#   "lockin-apk" artifact (Actions → run → Artifacts).
+# - With a version (e.g. 1.2.0): also
 #   bumps app.json, commits it to main and publishes a GitHub release with
 #   lockin.apk, which the app's updater (Beállítások → Frissítés) picks up.
 #   This is what scripts/release.ps1 does on a PC.
@@ -14,9 +15,6 @@
 name: Android APK
 
 on:
-  push:
-    branches: [main, 'claude/**']
-  pull_request:
   workflow_dispatch:
     inputs:
       version:
