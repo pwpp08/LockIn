@@ -140,7 +140,7 @@ function UpdateCard() {
         <View style={styles.flex}>
           <AppText variant="bodyStrong">Automatikus keresés</AppText>
           <AppText variant="small" color="inkMuted">
-            Induláskor szól, ha van új verzió.
+            Magától szól egy ablakban, ha van új verzió.
           </AppText>
         </View>
         <Switch

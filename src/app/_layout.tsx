@@ -9,7 +9,7 @@ import {
   Inter_700Bold,
 } from '@expo-google-fonts/inter';
 import { useFonts } from 'expo-font';
-import { Stack, router } from 'expo-router';
+import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
@@ -23,9 +23,9 @@ import { useLockSync } from '@/features/locks/sync';
 import { stopAlert } from '@/features/timer/alerts';
 import { useTimerOverLockScreen } from '@/features/timer/lock-screen';
 import { TimerProvider, useTimer } from '@/features/timer/timer-store';
-import { autoCheck, installRelease } from '@/features/update/updater';
+import { UpdatePrompt } from '@/features/update/update-prompt';
+import { autoCheck } from '@/features/update/updater';
 import { AuthProvider } from '@/lib/auth';
-import { confirmAction } from '@/lib/confirm';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -54,6 +54,7 @@ export default function RootLayout() {
           <LockSync />
           <UpdateCheck />
           <TimerOverLockScreen />
+          <UpdatePrompt />
           <ConfirmHost />
           <StatusBar style="light" />
           <Stack
@@ -89,23 +90,15 @@ function TimerOverLockScreen() {
   return null;
 }
 
-/** A new version on GitHub: offer it once on launch (Beállítások has the details). */
+/** Looks for a new version on launch and whenever the app comes back; UpdatePrompt shows what it finds. */
 function UpdateCheck() {
   useEffect(() => {
-    const id = setTimeout(async () => {
-      const release = await autoCheck();
-      if (!release) return;
-      confirmAction(
-        `Új verzió: ${release.version}`,
-        'Elérhető a LockIn új verziója. Letöltöd és telepíted most? Az adataid megmaradnak.',
-        'Frissítés',
-        () => {
-          router.push('/beallitasok');
-          installRelease(release);
-        },
-      );
-    }, 3000);
-    return () => clearTimeout(id);
+    const id = setTimeout(autoCheck, 3000);
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && autoCheck());
+    return () => {
+      clearTimeout(id);
+      sub.remove();
+    };
   }, []);
   return null;
 }

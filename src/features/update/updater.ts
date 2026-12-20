@@ -7,7 +7,11 @@ import { loadJson, saveJson } from '@/lib/kv';
 const RELEASES_URL = 'https://api.github.com/repos/pwpp08/LockIn/releases/latest';
 const AUTO_KEY = 'update.auto';
 const LAST_CHECK_KEY = 'update.lastCheck';
-const AUTO_EVERY_MS = 6 * 60 * 60 * 1000;
+const DISMISSED_KEY = 'update.dismissed';
+/** How often the app looks on its own (on launch and whenever it comes back to the front). */
+const AUTO_EVERY_MS = 30 * 60 * 1000;
+/** After "Később", the same version is offered again this much later. */
+const SNOOZE_MS = 12 * 60 * 60 * 1000;
 
 export type Release = { version: string; url: string; notes: string };
 
@@ -23,6 +27,8 @@ export type UpdateState =
 
 let state: UpdateState = { kind: 'idle' };
 let auto = loadJson<boolean>(AUTO_KEY) ?? true;
+/** A new version found by the automatic check, waiting in the popup. */
+let offer: Release | null = null;
 const listeners = new Set<() => void>();
 
 function set(next: UpdateState) {
@@ -43,6 +49,28 @@ export function useUpdateState(): UpdateState {
 
 export function useAutoUpdate(): boolean {
   return useSyncExternalStore(subscribe, () => auto, () => auto);
+}
+
+export function useUpdateOffer(): Release | null {
+  return useSyncExternalStore(subscribe, () => offer, () => offer);
+}
+
+function setOffer(next: Release | null) {
+  offer = next;
+  listeners.forEach((l) => l());
+}
+
+/** "Később": hide the popup and don't offer this version again for a while. */
+export function snoozeOffer() {
+  if (offer) saveJson(DISMISSED_KEY, { version: offer.version, at: Date.now() });
+  setOffer(null);
+}
+
+/** "Frissítés": hide the popup and start the install. */
+export function acceptOffer() {
+  const release = offer;
+  setOffer(null);
+  if (release) installRelease(release);
 }
 
 export function setAutoUpdate(on: boolean) {
@@ -119,10 +147,20 @@ export async function installRelease(release: Release) {
   }
 }
 
-/** On launch: a quiet look for a new version, at most every few hours. */
+/**
+ * On launch and on every return to the app: a quiet look for a new version (at most every
+ * half hour). If there is one, it's put up as a popup, unless it was just snoozed.
+ */
 export async function autoCheck(): Promise<Release | null> {
-  if (!AppBlocker || !auto) return null;
+  if (!AppBlocker || !auto || offer) return null;
+  // Mid-update (downloading, waiting for the install permission or the installer): leave it be.
+  if (state.kind === 'checking' || state.kind === 'downloading' || state.kind === 'permission' || state.kind === 'installing') return null;
   const last = loadJson<number>(LAST_CHECK_KEY) ?? 0;
   if (Date.now() - last < AUTO_EVERY_MS) return null;
-  return checkForUpdate();
+  const release = await checkForUpdate();
+  if (!release) return null;
+  const dismissed = loadJson<{ version: string; at: number }>(DISMISSED_KEY);
+  if (dismissed?.version === release.version && Date.now() - dismissed.at < SNOOZE_MS) return null;
+  setOffer(release);
+  return release;
 }
