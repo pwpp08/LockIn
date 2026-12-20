@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import { Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,13 +7,15 @@ import Svg, { Path } from 'react-native-svg';
 import { AppText } from '@/components/app-text';
 import { Colors, MaxContentWidth, Radius, Spacing, Type } from '@/constants/theme';
 import { PALETTE, colorKey, colorOf, useCategoryNames } from '@/features/notes/categories';
+import { MiniDial } from '@/features/notes/day-dial';
+import { dayItems, formatSpan, toArcs } from '@/features/notes/day-items';
 import { newBlock } from '@/features/notes/model';
-import { NotesStore, getDayPage } from '@/features/notes/store';
+import { NotesStore, getDayPage, useNotes } from '@/features/notes/store';
 import { backIsDoneThen } from '@/lib/back-is-done';
 import { formatLongDay, parseDayKey } from '@/lib/dates';
 
 import { DayPickerSheet } from './day-picker';
-import { EventsStore, nextEventColor, type CalendarEvent } from './events';
+import { EventsStore, nextEventColor, useEvents, type CalendarEvent } from './events';
 import type { DayRange } from './month-grid';
 
 /**
@@ -209,6 +211,7 @@ function SheetBody({ draft, onClose }: { draft: EventDraft; onClose(): void }) {
                   </Pressable>
                 </View>
                 {editingTime === 'end' && <TimeStepper value={endsBeforeStart ? addMinutes(startTime, 60) : endTime} onChange={setEndTime} />}
+                <DurationRow day={start} startTime={startTime} endTime={endsBeforeStart ? addMinutes(startTime, 60) : endTime} color={color} onChange={setEndTime} />
               </>
             ) : isTask ? (
               <DateRow label="Nap" day={start} onPressDay={() => setPicking('start')} />
@@ -241,6 +244,16 @@ function SheetBody({ draft, onClose }: { draft: EventDraft; onClose(): void }) {
                   }}
                 />
                 {editingTime === 'end' && !allDay && <TimeStepper value={endsBeforeStart ? addMinutes(startTime, 60) : endTime} onChange={setEndTime} />}
+                {!allDay && start === end && (
+                  <DurationRow
+                    day={start}
+                    startTime={startTime}
+                    endTime={endsBeforeStart ? addMinutes(startTime, 60) : endTime}
+                    color={color}
+                    excludeId={existing?.id}
+                    onChange={setEndTime}
+                  />
+                )}
               </>
             )}
           </View>
@@ -321,6 +334,107 @@ function Step({ label, value, onMinus, onPlus }: { label: string; value: string;
       <Pressable accessibilityRole="button" accessibilityLabel={`${label} fel`} onPress={onPlus} style={styles.stepButton}>
         <AppText variant="heading">+</AppText>
       </Pressable>
+    </View>
+  );
+}
+
+const SLIDER_MIN = 15;
+const SLIDER_MAX = 180;
+
+/**
+ * How long it lasts, on a slider from 15 minutes to 3 hours (longer: set the end
+ * time), beside a small dial of the day so a clash shows before saving.
+ */
+function DurationRow({
+  day,
+  startTime,
+  endTime,
+  color,
+  excludeId,
+  onChange,
+}: {
+  day: string;
+  startTime: string;
+  endTime: string;
+  color: string;
+  excludeId?: string;
+  onChange(endTime: string): void;
+}) {
+  const notes = useNotes();
+  const events = useEvents();
+  const start = toMinutes(startTime);
+  const end = Math.max(start + 1, toMinutes(endTime));
+  const others = dayItems(notes, events, day).filter((i) => i.id !== excludeId);
+  const clash = others.some((i) => i.start < end && start < i.end && !(i.kind === 'event' && i.event.muted));
+  return (
+    <View style={styles.durationRow}>
+      <View style={styles.flex}>
+        <AppText variant="small" color="inkMuted">
+          Időtartam: <AppText variant="small">{formatSpan(end - start)}</AppText>
+        </AppText>
+        <DurationSlider value={end - start} onChange={(length) => onChange(addMinutes(startTime, length))} />
+        <View style={styles.sliderEnds}>
+          <AppText variant="small" color="inkMuted">
+            15 p
+          </AppText>
+          <AppText variant="small" color="inkMuted">
+            3 ó
+          </AppText>
+        </View>
+        {clash && (
+          <AppText variant="small" color="orange">
+            Ütközik a nap egy másik dolgával.
+          </AppText>
+        )}
+      </View>
+      <MiniDial size={92} arcs={toArcs(others)} ghost={{ start, end, color: colorOf(color) ?? Colors.blue }} />
+    </View>
+  );
+}
+
+/** A plain slider in 15-minute steps, on React Native's own touch responder (no gesture handler inside the modal). */
+function DurationSlider({ value, onChange }: { value: number; onChange(minutes: number): void }) {
+  const track = useRef<ComponentRef<typeof View>>(null);
+  const spot = useRef({ x: 0, width: 1 });
+  const [width, setWidth] = useState(0);
+  const last = useRef(value);
+  const pick = (pageX: number) => {
+    const t = Math.max(0, Math.min(1, (pageX - spot.current.x) / spot.current.width));
+    const minutes = Math.round((SLIDER_MIN + t * (SLIDER_MAX - SLIDER_MIN)) / 15) * 15;
+    if (minutes === last.current) return;
+    last.current = minutes;
+    onChange(minutes);
+  };
+  const shown = Math.max(SLIDER_MIN, Math.min(SLIDER_MAX, value));
+  const left = ((shown - SLIDER_MIN) / (SLIDER_MAX - SLIDER_MIN)) * width;
+  return (
+    <View
+      ref={track}
+      accessibilityRole="adjustable"
+      accessibilityLabel="Időtartam"
+      accessibilityValue={{ text: formatSpan(value) }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={(e) => onChange(Math.max(SLIDER_MIN, Math.min(SLIDER_MAX, value + (e.nativeEvent.actionName === 'increment' ? 15 : -15))))}
+      onLayout={(e) => {
+        setWidth(e.nativeEvent.layout.width);
+        track.current?.measure((_x, _y, w, _h, pageX) => (spot.current = { x: pageX, width: Math.max(1, w) }));
+      }}
+      onStartShouldSetResponder={() => true}
+      onMoveShouldSetResponder={() => true}
+      onResponderTerminationRequest={() => false}
+      onResponderGrant={(e) => {
+        last.current = value;
+        const pageX = e.nativeEvent.pageX;
+        track.current?.measure((_x, _y, w, _h, x) => {
+          spot.current = { x, width: Math.max(1, w) };
+          pick(pageX);
+        });
+      }}
+      onResponderMove={(e) => pick(e.nativeEvent.pageX)}
+      style={styles.slider}>
+      <View style={styles.sliderTrack} />
+      <View style={[styles.sliderFill, { width: left }]} />
+      <View style={[styles.sliderKnob, { left: left - 12 }]} />
     </View>
   );
 }
@@ -410,4 +524,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   stepValue: { minWidth: 34, textAlign: 'center' },
+  durationRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
+  slider: { height: 36, justifyContent: 'center', marginHorizontal: 12 },
+  sliderTrack: { height: 4, borderRadius: 2, backgroundColor: Colors.surfaceHigh },
+  sliderFill: { position: 'absolute', left: 0, height: 4, borderRadius: 2, backgroundColor: Colors.blue },
+  sliderKnob: { position: 'absolute', width: 24, height: 24, borderRadius: 12, backgroundColor: Colors.ink },
+  sliderEnds: { flexDirection: 'row', justifyContent: 'space-between' },
 });
