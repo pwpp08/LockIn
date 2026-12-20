@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-import { PALETTE } from '@/features/notes/categories';
+import { PALETTE, colorKey } from '@/features/notes/categories';
 import { newId } from '@/features/notes/model';
 import { addDays, dayKey, parseDayKey } from '@/lib/dates';
 import { loadJson, saveJson } from '@/lib/kv';
@@ -49,7 +49,10 @@ export function useEvents(): CalendarEvent[] {
 /** The colour a new event starts with: the palette colour used least so far, so neighbours differ. */
 export function nextEventColor(): string {
   const counts = new Map<string, number>(PALETTE.map((p) => [p.key, 0]));
-  for (const e of events) counts.set(e.color, (counts.get(e.color) ?? 0) + 1);
+  for (const e of events) {
+    const key = colorKey(e.color);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
   let best: string = PALETTE[0].key;
   for (const p of PALETTE) if ((counts.get(p.key) ?? 0) < (counts.get(best) ?? 0)) best = p.key;
   return best;

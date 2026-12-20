@@ -2,8 +2,8 @@ import { Platform } from 'react-native';
 
 /**
  * Dark, warm gray (not black), built around the blue dome. Blue is the brand
- * (character, main actions, study time); olive marks breaks and "done"; pink is
- * only for the dome's small accessories.
+ * (character, main actions, study time); olive marks breaks and "done"; orange is
+ * for the dome's small accessories and the "now" line. Never pink.
  * `ink` is the light text colour. On blue, olive or any light fill, text and
  * icons use `onAccent` instead (dark on blue is 6.0:1).
  */
@@ -20,7 +20,7 @@ export const Colors = {
   blueMist: '#2E353C',
   olive: '#9AA851',
   oliveSoft: '#3D4230',
-  pink: '#FF8FCF',
+  orange: '#F0A05A',
   /** Deleting. */
   danger: '#F0776A',
   dangerSoft: 'rgba(240, 119, 106, 0.16)',

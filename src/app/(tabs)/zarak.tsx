@@ -421,7 +421,7 @@ const styles = StyleSheet.create({
   dot: { width: 12, height: 12, borderRadius: 6 },
   flex: { flex: 1 },
   badge: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: Radius.pill, backgroundColor: Colors.surfaceHigh },
-  badgeLocked: { backgroundColor: Colors.blue },
+  badgeLocked: { backgroundColor: Colors.orange },
   stepRow: { alignItems: 'flex-start' },
   stepBlock: { gap: Spacing.sm },
   stepBody: { marginLeft: 24 + Spacing.sm, gap: Spacing.sm },

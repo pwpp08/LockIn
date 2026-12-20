@@ -105,7 +105,7 @@ function LockLine() {
     <View style={styles.lockLine}>
       <Svg width={13} height={14} viewBox="0 0 16 16">
         <Path d="M5 7 V5 A3 3 0 0 1 11 5 V7" stroke={Colors.inkMuted} strokeWidth={1.8} fill="none" />
-        <Path d="M3.5 7 H12.5 V14 H3.5 Z" fill={locked.length > 0 ? Colors.pink : Colors.inkMuted} />
+        <Path d="M3.5 7 H12.5 V14 H3.5 Z" fill={locked.length > 0 ? Colors.orange : Colors.inkMuted} />
       </Svg>
       <AppText variant="small" color="inkMuted" style={styles.flex} numberOfLines={2}>
         {locked.length > 0

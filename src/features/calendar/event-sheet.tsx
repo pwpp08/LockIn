@@ -6,7 +6,7 @@ import Svg, { Path } from 'react-native-svg';
 
 import { AppText } from '@/components/app-text';
 import { Colors, MaxContentWidth, Radius, Spacing, Type } from '@/constants/theme';
-import { PALETTE, colorOf, useCategoryNames } from '@/features/notes/categories';
+import { PALETTE, colorKey, colorOf, useCategoryNames } from '@/features/notes/categories';
 import { newBlock } from '@/features/notes/model';
 import { NotesStore, getDayPage } from '@/features/notes/store';
 import { formatLongDay, parseDayKey } from '@/lib/dates';
@@ -15,8 +15,13 @@ import { DayPickerSheet } from './day-picker';
 import { EventsStore, nextEventColor, type CalendarEvent } from './events';
 import type { DayRange } from './month-grid';
 
-/** What the sheet opens on: new days chosen on the calendar, or an event to change. */
-export type EventDraft = { range: DayRange; event?: undefined } | { range?: undefined; event: CalendarEvent };
+/**
+ * What the sheet opens on: new days chosen on the calendar (with times when they
+ * were chosen on the day's timeline), or an event to change.
+ */
+export type EventDraft =
+  | { range: DayRange; times?: { start: string; end: string }; event?: undefined }
+  | { range?: undefined; times?: undefined; event: CalendarEvent };
 
 type Kind = 'event' | 'task';
 
@@ -40,23 +45,25 @@ function SheetBody({ draft, onClose }: { draft: EventDraft; onClose(): void }) {
   const existing = draft.event;
   const [kind, setKind] = useState<Kind>('event');
   const [title, setTitle] = useState(existing?.title ?? '');
-  const [color, setColor] = useState(() => existing?.color ?? nextEventColor());
+  const [color, setColor] = useState(() => (existing ? colorKey(existing.color) : nextEventColor()));
   const [allDay, setAllDay] = useState(existing?.allDay ?? (draft.range ? draft.range.start !== draft.range.end : false));
   const [start, setStart] = useState(existing?.start ?? draft.range!.start);
   const [end, setEnd] = useState(existing?.end ?? draft.range!.end);
-  const [startTime, setStartTime] = useState(existing?.startTime ?? '09:00');
-  const [endTime, setEndTime] = useState(existing?.endTime ?? '10:00');
+  const [startTime, setStartTime] = useState(existing?.startTime ?? draft.times?.start ?? '09:00');
+  const [endTime, setEndTime] = useState(existing?.endTime ?? draft.times?.end ?? '10:00');
   const [picking, setPicking] = useState<'start' | 'end' | null>(null);
   const [editingTime, setEditingTime] = useState<'start' | 'end' | null>(null);
 
   const isTask = kind === 'task';
   // An event can't end before it starts: on one day, the end time follows the start.
-  const endsBeforeStart = !allDay && start === end && endTime <= startTime;
+  const endsBeforeStart = (isTask || (!allDay && start === end)) && endTime <= startTime;
 
   const save = () => {
     if (isTask) {
       const blocks = getDayPage(start)?.blocks.filter((b) => b.text.trim() !== '') ?? [];
-      NotesStore.setDayBlocks(start, [...blocks, newBlock('task', { text: title.trim() || 'Új feladat', color })]);
+      // Made on the timeline: the task is planned into the times chosen there.
+      const planned = draft.times ? { start: toMinutes(startTime), end: toMinutes(endsBeforeStart ? addMinutes(startTime, 60) : endTime) } : {};
+      NotesStore.setDayBlocks(start, [...blocks, newBlock('task', { text: title.trim() || 'Új feladat', color, ...planned })]);
       onClose();
       return;
     }
@@ -170,7 +177,39 @@ function SheetBody({ draft, onClose }: { draft: EventDraft; onClose(): void }) {
 
             <View style={styles.divider} />
 
-            {isTask ? (
+            {isTask && draft.times ? (
+              <>
+                <DateRow
+                  label="Kezdés"
+                  day={start}
+                  time={startTime}
+                  timeOpen={editingTime === 'start'}
+                  onPressDay={() => setPicking('start')}
+                  onPressTime={() => setEditingTime(editingTime === 'start' ? null : 'start')}
+                />
+                {editingTime === 'start' && <TimeStepper value={startTime} onChange={setStartTime} />}
+                <View style={styles.row}>
+                  <AppText variant="small" color="inkMuted" style={styles.rowLabel}>
+                    Vége
+                  </AppText>
+                  <View style={styles.flex} />
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Vége: időpont"
+                    accessibilityState={{ expanded: editingTime === 'end' }}
+                    onPress={() => {
+                      if (endsBeforeStart) setEndTime(addMinutes(startTime, 60));
+                      setEditingTime(editingTime === 'end' ? null : 'end');
+                    }}
+                    style={[styles.timePill, editingTime === 'end' && styles.chipActive]}>
+                    <AppText variant="bodyStrong" color={editingTime === 'end' ? 'onAccent' : 'ink'}>
+                      {endsBeforeStart ? addMinutes(startTime, 60) : endTime}
+                    </AppText>
+                  </Pressable>
+                </View>
+                {editingTime === 'end' && <TimeStepper value={endsBeforeStart ? addMinutes(startTime, 60) : endTime} onChange={setEndTime} />}
+              </>
+            ) : isTask ? (
               <DateRow label="Nap" day={start} onPressDay={() => setPicking('start')} />
             ) : (
               <>
@@ -287,6 +326,11 @@ function Step({ label, value, onMinus, onPlus }: { label: string; value: string;
 
 function pad(n: number): string {
   return String(n).padStart(2, '0');
+}
+
+function toMinutes(time: string): number {
+  const [h, m] = time.split(':').map(Number);
+  return h * 60 + m;
 }
 
 function addMinutes(time: string, minutes: number): string {
