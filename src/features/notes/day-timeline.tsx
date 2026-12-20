@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
-import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -156,99 +156,94 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
   const hours = Array.from({ length: lastHour - firstHour }, (_, i) => firstHour + i);
   const y = (minutes: number) => ((minutes - firstHour * 60) / 60) * HOUR;
 
-  const firstMinute = useSharedValue(firstHour * 60);
-  const lastMinute = useSharedValue(lastHour * 60);
-  useEffect(() => {
-    firstMinute.set(firstHour * 60);
-    lastMinute.set(lastHour * 60);
-  }, [firstHour, lastHour, firstMinute, lastMinute]);
-
-  const showGhost = (start: number, end: number, buzz: boolean) => {
-    setGhost({ start, end });
-    if (buzz) Haptics.selectionAsync();
-  };
-  const openGhost = (start: number, end: number) => {
-    setGhost({ start, end });
-    setEventDraft({
-      range: { start: day, end: day },
-      times: { start: toTime(start), end: toTime(end) },
-    });
-  };
   const closeEventSheet = () => {
     setEventDraft(null);
     setGhost(null);
   };
 
-  // Fingers on the timeline (y in the grid), the new event's minutes while holding, and
-  // whether a second finger came, after which the length stays what the two fingers set.
-  const touches = useSharedValue<{ id: number; y: number }[]>([]);
-  const holding = useSharedValue(false);
-  const twoFingers = useSharedValue(false);
-  const drawn = useSharedValue({ start: -1, end: -1 });
-
-  const draw = (first: boolean) => {
-    'worklet';
-    const list = touches.get();
-    if (list.length === 0) return;
-    const lo = firstMinute.get();
-    const hi = lastMinute.get();
-    const minuteAt = (y: number) => lo + (y / HOUR) * 60;
-    const snap = (m: number) => Math.round(m / STEP) * STEP;
-    let start: number;
-    let end: number;
-    if (list.length >= 2) {
-      twoFingers.set(true);
-      const ys = list.map((t) => t.y);
-      start = snap(minuteAt(Math.min(...ys)));
-      end = snap(minuteAt(Math.max(...ys)));
-    } else if (!twoFingers.get()) {
-      start = Math.floor(minuteAt(list[0].y) / STEP) * STEP;
-      end = start + NEW_LENGTH;
-    } else {
-      return;
-    }
-    start = Math.max(lo, Math.min(hi - STEP, start));
-    end = Math.max(start + STEP, Math.min(hi, end));
-    const prev = drawn.get();
-    if (prev.start === start && prev.end === end) return;
-    drawn.set({ start, end });
-    scheduleOnRN(showGhost, start, end, !first);
+  // Where the fingers are, from React Native's own touch events (screen y). The hold
+  // gesture has no touch callbacks of its own: those crashed the app on Android while
+  // scrolling. The grid's screen y is measured when a finger lands.
+  const gridRef = useRef<ComponentRef<typeof View>>(null);
+  const gridTop = useRef<number | null>(null);
+  const fingers = useRef<number[]>([]);
+  const held = useRef<{ start: number; end: number; twoFingers: boolean } | null>(null);
+  const readFingers = (e: GestureResponderEvent) => {
+    fingers.current = Array.from(e.nativeEvent.touches ?? [], (t) => t.pageY);
   };
+
+  const clampGhost = (start: number, end: number) => {
+    const lo = firstHour * 60;
+    const hi = lastHour * 60;
+    const s = Math.max(lo, Math.min(hi - STEP, start));
+    return { start: s, end: Math.max(s + STEP, Math.min(hi, end)) };
+  };
+
+  /** The hold began: one finger puts a 1-hour event where it is, two fingers span from one to the other. */
+  const startHold = (minute: number) => {
+    const top = gridTop.current;
+    const ys = fingers.current;
+    let next: Ghost;
+    if (ys.length >= 2 && top !== null) {
+      const minuteAt = (pageY: number) => firstHour * 60 + ((pageY - top) / HOUR) * 60;
+      const snap = (m: number) => Math.round(m / STEP) * STEP;
+      next = clampGhost(snap(minuteAt(Math.min(...ys))), snap(minuteAt(Math.max(...ys))));
+    } else {
+      next = clampGhost(minute, minute + NEW_LENGTH);
+    }
+    held.current = { ...next, twoFingers: ys.length >= 2 && top !== null };
+    setGhost(next);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+  };
+  /** One finger moved while holding: the event follows it. */
+  const moveHold = (minute: number) => {
+    const current = held.current;
+    if (!current || current.twoFingers) return;
+    const next = clampGhost(minute, minute + (current.end - current.start));
+    if (next.start === current.start) return;
+    held.current = { ...current, ...next };
+    setGhost(next);
+    Haptics.selectionAsync();
+  };
+  const endHold = () => {
+    const current = held.current;
+    held.current = null;
+    if (!current) return;
+    setGhost({ start: current.start, end: current.end });
+    setEventDraft({
+      range: { start: day, end: day },
+      times: { start: toTime(current.start), end: toTime(current.end) },
+    });
+  };
+
+  const firstMinute = useSharedValue(firstHour * 60);
+  useEffect(() => {
+    firstMinute.set(firstHour * 60);
+  }, [firstHour, firstMinute]);
+  const lastSent = useSharedValue(-1);
 
   const hold = usePanGesture({
     activateAfterLongPress: HOLD_MS,
-    onTouchesDown: (e) => {
+    onActivate: (e) => {
       'worklet';
-      touches.set(e.allTouches.map((t) => ({ id: t.id, y: t.y })));
-      if (holding.get()) draw(false);
+      const minute = Math.floor((firstMinute.get() + (e.y / HOUR) * 60) / STEP) * STEP;
+      lastSent.set(minute);
+      scheduleOnRN(startHold, minute);
     },
-    onTouchesMove: (e) => {
+    onUpdate: (e) => {
       'worklet';
-      touches.set(e.allTouches.map((t) => ({ id: t.id, y: t.y })));
-      if (holding.get()) draw(false);
-    },
-    onTouchesUp: (e) => {
-      'worklet';
-      const gone = e.changedTouches.map((t) => t.id);
-      touches.set(touches.get().filter((t) => !gone.includes(t.id)));
-    },
-    onActivate: () => {
-      'worklet';
-      holding.set(true);
-      scheduleOnRN(Haptics.impactAsync, Haptics.ImpactFeedbackStyle.Medium);
-      draw(true);
+      const minute = Math.floor((firstMinute.get() + (e.y / HOUR) * 60) / STEP) * STEP;
+      if (minute === lastSent.get()) return;
+      lastSent.set(minute);
+      scheduleOnRN(moveHold, minute);
     },
     onDeactivate: () => {
       'worklet';
-      const { start, end } = drawn.get();
-      if (holding.get() && start >= 0) scheduleOnRN(openGhost, start, end);
+      scheduleOnRN(endHold);
     },
     onFinalize: () => {
       'worklet';
-      holding.set(false);
-      twoFingers.set(false);
-      touches.set([]);
-      drawn.set({ start: -1, end: -1 });
+      lastSent.set(-1);
     },
   });
 
@@ -319,7 +314,18 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
       )}
 
       <GestureDetector gesture={hold}>
-        <Animated.View collapsable={false} style={[styles.grid, { height: hours.length * HOUR }]}>
+        <Animated.View
+          ref={gridRef}
+          collapsable={false}
+          onTouchStart={(e) => {
+            readFingers(e);
+            gridRef.current?.measure((_x, _y, _w, _h, _pageX, pageY) => {
+              gridTop.current = pageY;
+            });
+          }}
+          onTouchMove={readFingers}
+          onTouchEnd={readFingers}
+          style={[styles.grid, { height: hours.length * HOUR }]}>
           {hours.map((hour) => (
             <Pressable
               key={hour}
