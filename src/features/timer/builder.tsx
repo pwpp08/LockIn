@@ -1,4 +1,4 @@
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
@@ -8,6 +8,7 @@ import { PillButton } from '@/components/pill-button';
 import { SortableList } from '@/components/sortable-list';
 import { SwipeToDelete, closeSwipedRow } from '@/components/swipe-to-delete';
 import { Colors, Radius, Spacing, Type } from '@/constants/theme';
+import { useStudyLog } from '@/features/stats/study-log';
 import { ChainStrip } from '@/features/timer/chain-strip';
 import {
   KIND_LABEL,
@@ -22,6 +23,7 @@ import {
 } from '@/features/timer/model';
 import type { TimerApi } from '@/features/timer/timer-store';
 import { confirmAction } from '@/lib/confirm';
+import { dayKey } from '@/lib/dates';
 
 export function TimerBuilder({ timer }: { timer: TimerApi }) {
   const { draft, setDraft, templates, activeTemplate } = timer;
@@ -46,7 +48,7 @@ export function TimerBuilder({ timer }: { timer: TimerApi }) {
   return (
     <>
       <AppText variant="display">Időzítő</AppText>
-
+      <TodayStudy />
 
       <View style={styles.card}>
         {activeTemplate && (
@@ -172,6 +174,28 @@ export function TimerBuilder({ timer }: { timer: TimerApi }) {
   );
 }
 
+/** Today's study so far; tapping it opens the daily statistics. */
+function TodayStudy() {
+  const log = useStudyLog();
+  const ms = log[dayKey(new Date())] ?? 0;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={() => router.push('/statisztika')}
+      style={({ pressed }) => [styles.todayStudy, pressed && styles.pressed]}>
+      <View style={styles.flex}>
+        <AppText variant="small" color="inkMuted">
+          Ma tanultál
+        </AppText>
+        <AppText variant="heading">{ms >= 60_000 ? formatMinutes(ms / 60_000) : '0p'}</AppText>
+      </View>
+      <AppText variant="small" color="blue">
+        Statisztika ›
+      </AppText>
+    </Pressable>
+  );
+}
+
 function SegmentRow({
   segment,
   handle,
@@ -244,6 +268,15 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   disabled: { opacity: 0.4 },
+  todayStudy: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.card,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm + 4,
+  },
   card: { backgroundColor: Colors.surface, borderRadius: Radius.card, padding: Spacing.md, gap: Spacing.sm },
   templateHeader: { gap: 2, paddingHorizontal: Spacing.xs, paddingBottom: Spacing.sm },
   templateNameRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },

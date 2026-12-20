@@ -1,0 +1,110 @@
+import { useSyncExternalStore } from 'react';
+
+import { addDays, dayKey, startOfDay } from '@/lib/dates';
+import { loadJson, saveJson } from '@/lib/kv';
+
+/**
+ * Study time per local calendar day, in milliseconds: `{ "2026-12-19": 5400000 }`.
+ * Every timer run adds to it as it goes, so a new run never overwrites an old one.
+ */
+export type StudyLog = Record<string, number>;
+
+const KEY = 'study.log.v1';
+
+let log: StudyLog = loadJson<StudyLog>(KEY) ?? {};
+const listeners = new Set<() => void>();
+
+function commit(next: StudyLog) {
+  log = next;
+  saveJson(KEY, log);
+  listeners.forEach((l) => l());
+}
+
+/** Splits [from, to) at local midnights and adds each piece to its own day. */
+export function splitByDay(from: number, to: number): [string, number][] {
+  const pieces: [string, number][] = [];
+  let at = from;
+  while (at < to) {
+    const day = new Date(at);
+    const nextMidnight = addDays(startOfDay(day), 1).getTime();
+    const end = Math.min(to, nextMidnight);
+    pieces.push([dayKey(day), end - at]);
+    at = end;
+  }
+  return pieces;
+}
+
+/** `ms` of study that ended at `endedAt` (it is spread back over midnight if it crossed one). */
+export function addStudy(endedAt: number, ms: number) {
+  if (!(ms > 0)) return;
+  const next = { ...log };
+  for (const [key, piece] of splitByDay(endedAt - ms, endedAt)) next[key] = (next[key] ?? 0) + piece;
+  commit(next);
+}
+
+export function getStudyLog(): StudyLog {
+  return log;
+}
+
+export function useStudyLog(): StudyLog {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => log,
+    () => log,
+  );
+}
+
+export type StudyStats = {
+  /** Oldest first, one entry per day (zero for days without study). */
+  days: { key: string; date: Date; ms: number }[];
+  totalMs: number;
+  /** Average over the days of the range that are already over or today. */
+  averageMs: number;
+  /** Average over only the days she studied on. */
+  averageStudyDayMs: number;
+  studyDays: number;
+  best: { key: string; ms: number } | null;
+};
+
+/** The `count` days ending today. */
+export function statsFor(source: StudyLog, today: Date, count: number): StudyStats {
+  const days = Array.from({ length: count }, (_, i) => {
+    const date = addDays(startOfDay(today), i - count + 1);
+    const key = dayKey(date);
+    return { key, date, ms: source[key] ?? 0 };
+  });
+  const totalMs = days.reduce((sum, d) => sum + d.ms, 0);
+  const studied = days.filter((d) => d.ms >= 60_000);
+  const best = days.reduce<StudyStats['best']>((b, d) => (d.ms > 0 && (!b || d.ms > b.ms) ? { key: d.key, ms: d.ms } : b), null);
+  return {
+    days,
+    totalMs,
+    averageMs: totalMs / count,
+    averageStudyDayMs: studied.length ? studied.reduce((s, d) => s + d.ms, 0) / studied.length : 0,
+    studyDays: studied.length,
+    best,
+  };
+}
+
+/** Days in a row, ending today (or yesterday, if today has nothing yet), with at least a minute of study. */
+export function streak(source: StudyLog, today: Date): number {
+  let day = startOfDay(today);
+  if ((source[dayKey(day)] ?? 0) < 60_000) day = addDays(day, -1);
+  let count = 0;
+  while ((source[dayKey(day)] ?? 0) >= 60_000) {
+    count += 1;
+    day = addDays(day, -1);
+  }
+  return count;
+}
+
+/** Every day with study, newest first. */
+export function studyHistory(source: StudyLog): { key: string; ms: number }[] {
+  return Object.entries(source)
+    .filter(([, ms]) => ms >= 60_000)
+    .sort(([a], [b]) => (a < b ? 1 : -1))
+    .map(([key, ms]) => ({ key, ms }));
+}

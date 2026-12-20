@@ -103,6 +103,13 @@ export function skip(run: Run, now: number): { run: Run; finished: Finished | nu
     : { run: next, finished: null };
 }
 
+/** Study time of the whole run so far, the running study segment included. */
+export function studiedSoFar(run: Run, now: number): number {
+  if (run.index >= run.segments.length) return run.studiedMs;
+  const seg = current(run);
+  return run.studiedMs + (seg.kind === 'study' ? segmentMs(seg) - remainingMs(run, now) : 0);
+}
+
 export function stop(run: Run, now: number): Finished {
   const seg = current(run);
   const spent = segmentMs(seg) - remainingMs(run, now);

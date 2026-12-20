@@ -2,6 +2,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Easing, cancelAnimation, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 
+import { addStudy } from '@/features/stats/study-log';
 import * as feedback from '@/features/timer/feedback';
 import { askForTimerNotifications, syncTimerToSystem } from '@/features/timer/lock-screen';
 import * as T from '@/features/timer/model';
@@ -12,11 +13,29 @@ const RUN_KEY = 'timer.run';
 const TEMPLATES_KEY = 'timer.templates';
 const ACTIVE_TEMPLATE_KEY = 'timer.activeTemplate';
 const KEEP_AWAKE_TAG = 'timer';
+/** How much of the current run's study time is already in the study log. */
+const LOGGED_KEY = 'timer.logged';
+const CREDIT_EVERY_MS = 15_000;
+
+/**
+ * Puts the run's study time that is not in the study log yet into it, as ending at `at`.
+ * Safe to call any number of times: only the new part is added.
+ */
+function credit(studiedMs: number, at: number) {
+  const logged = loadJson<number>(LOGGED_KEY) ?? 0;
+  if (studiedMs <= logged) return;
+  addStudy(at, studiedMs - logged);
+  saveJson(LOGGED_KEY, studiedMs);
+}
 
 function initialRun(): { run: T.Run | null; finished: T.Finished | null } {
   const saved = loadJson<T.Run>(RUN_KEY);
   if (!saved) return { run: null, finished: null };
-  const settled = T.settle(saved, Date.now());
+  const t = Date.now();
+  const settled = T.settle(saved, t);
+  // Time studied while the app was closed counts too: a finished run ended when its last segment did.
+  if (settled.finished) credit(settled.finished.studiedMs, settled.run.segmentStartedAt);
+  else credit(T.studiedSoFar(settled.run, t), settled.run.pausedAt ?? t);
   return settled.finished ? { run: null, finished: settled.finished } : { run: settled.run, finished: null };
 }
 
@@ -36,6 +55,7 @@ function useTimerState() {
 
   const runRef = useRef(run);
   const lastMinuteRef = useRef<number | null>(null);
+  const lastCreditRef = useRef(0);
 
   /**
    * `sync` false: the run only moved on by itself (a segment's time ran out). Android
@@ -85,7 +105,8 @@ function useTimerState() {
   }, [bounce]);
 
   const finish = useCallback(
-    (result: T.Finished, natural = false) => {
+    (result: T.Finished, natural = false, endedAt = Date.now()) => {
+      credit(result.studiedMs, endedAt);
       commitRun(null, !natural);
       setFinished(result);
       feedback.chainDone();
@@ -110,7 +131,11 @@ function useTimerState() {
       if (!currentRun) return;
 
       const settled = T.settle(currentRun, t);
-      if (settled.finished) return finish(settled.finished, true);
+      if (settled.finished) return finish(settled.finished, true, settled.run.segmentStartedAt);
+      if (settled.advanced > 0 || t - lastCreditRef.current >= CREDIT_EVERY_MS) {
+        lastCreditRef.current = t;
+        credit(T.studiedSoFar(settled.run, t), t);
+      }
       if (settled.advanced > 0) {
         commitRun(settled.run, false);
         feedback.segmentDone();
@@ -198,11 +223,17 @@ function useTimerState() {
       askForTimerNotifications();
       const t = Date.now();
       lastMinuteRef.current = null;
+      lastCreditRef.current = t;
+      saveJson(LOGGED_KEY, 0);
       setFinished(null);
       setNow(t);
       commitRun(T.start(segments, t));
     },
-    pause: () => act(T.pause),
+    pause: () =>
+      act((r, t) => {
+        credit(T.studiedSoFar(r, t), t);
+        return T.pause(r, t);
+      }),
     resume: () => act(T.resume),
     addMinute: () => act((r) => T.addMinute(r)),
     skip: () => {
@@ -210,6 +241,7 @@ function useTimerState() {
       if (!r) return;
       const result = T.skip(r, Date.now());
       if (result.finished) return finish(result.finished);
+      credit(result.run.studiedMs, Date.now());
       feedback.tap();
       setNow(Date.now());
       commitRun(result.run);

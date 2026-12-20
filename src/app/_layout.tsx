@@ -66,6 +66,7 @@ export default function RootLayout() {
             <Stack.Screen name="zar/[id]" />
             <Stack.Screen name="naptar" />
             <Stack.Screen name="nap/[day]" />
+            <Stack.Screen name="statisztika" />
             <Stack.Screen name="beallitasok" options={{ presentation: 'modal' }} />
             <Stack.Screen name="fokusz" options={{ presentation: 'fullScreenModal', animation: 'fade' }} />
           </Stack>
