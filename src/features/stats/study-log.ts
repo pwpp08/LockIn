@@ -108,3 +108,21 @@ export function studyHistory(source: StudyLog): { key: string; ms: number }[] {
     .sort(([a], [b]) => (a < b ? 1 : -1))
     .map(([key, ms]) => ({ key, ms }));
 }
+
+/** A day can't hold more than this much study. */
+export const MAX_DAY_MS = 24 * 60 * 60_000;
+
+/** Study typed in by hand (no timer): adds `ms` to the day `key`. */
+export function addStudyOnDay(key: string, ms: number) {
+  if (!(ms > 0)) return;
+  setStudyOnDay(key, (log[key] ?? 0) + ms);
+}
+
+/** Sets a day's total by hand, to fix a wrong number. Zero removes the day. */
+export function setStudyOnDay(key: string, ms: number) {
+  const next = { ...log };
+  const value = Math.min(MAX_DAY_MS, Math.max(0, Math.round(ms)));
+  if (value > 0) next[key] = value;
+  else delete next[key];
+  commit(next);
+}

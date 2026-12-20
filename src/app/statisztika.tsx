@@ -7,6 +7,7 @@ import { AppText } from '@/components/app-text';
 import { Screen } from '@/components/screen';
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { Chip } from '@/features/notes/block-editor';
+import { ManualEntrySheet } from '@/features/stats/manual-entry-sheet';
 import { StudyChart } from '@/features/stats/study-chart';
 import { statsFor, streak, studyHistory, useStudyLog } from '@/features/stats/study-log';
 import { formatMinutes } from '@/features/timer/model';
@@ -18,12 +19,14 @@ const HISTORY_PAGE = 14;
 
 const fmt = (ms: number) => formatMinutes(ms / 60_000);
 
-/** How much she studied each day: every timer run adds its study time to its day. */
+/** How much she studied each day: every timer run adds its study time to its day, and she can type in study done without it. */
 export default function StatsScreen() {
   const log = useStudyLog();
   const today = useToday();
   const [range, setRange] = useState<(typeof RANGES)[number]>(7);
   const [historyShown, setHistoryShown] = useState(HISTORY_PAGE);
+  /** The day the manual entry sheet is open on, if it is. */
+  const [entryDay, setEntryDay] = useState<string | null>(null);
 
   const stats = statsFor(log, today, range);
   const todayMs = log[dayKey(today)] ?? 0;
@@ -35,7 +38,12 @@ export default function StatsScreen() {
   return (
     <Screen withTabBar={false}>
       <View style={styles.header}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Vissza" onPress={() => router.back()} hitSlop={6} style={styles.iconButton}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Vissza"
+          onPress={() => router.back()}
+          hitSlop={6}
+          style={styles.iconButton}>
           <Svg width={24} height={24} viewBox="0 0 24 24">
             <Path d="M14 5 L7 12 L14 19" stroke={Colors.ink} strokeWidth={2.4} fill="none" strokeLinecap="round" strokeLinejoin="round" />
           </Svg>
@@ -43,6 +51,19 @@ export default function StatsScreen() {
         <AppText variant="title" style={styles.flex}>
           Statisztika
         </AppText>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Tanulás beírása kézzel"
+          onPress={() => setEntryDay(dayKey(today))}
+          hitSlop={6}
+          style={styles.addButton}>
+          <Svg width={16} height={16} viewBox="0 0 16 16">
+            <Path d="M8 2 V14 M2 8 H14" stroke={Colors.onAccent} strokeWidth={2.4} strokeLinecap="round" />
+          </Svg>
+          <AppText variant="bodyStrong" color="onAccent">
+            Beírás
+          </AppText>
+        </Pressable>
       </View>
 
       <View style={styles.hero}>
@@ -53,7 +74,11 @@ export default function StatsScreen() {
           {fmt(todayMs)}
         </AppText>
         <AppText variant="small" color="onAccent">
-          {inARow > 1 ? `${inARow} napja tanulsz egymás után` : inARow === 1 ? 'Holnap folytasd, és sorozat lesz belőle' : 'Indíts egy kört az Időzítőben'}
+          {inARow > 1
+            ? `${inARow} napja tanulsz egymás után`
+            : inARow === 1
+              ? 'Holnap folytasd, és sorozat lesz belőle'
+              : 'Indíts egy kört az Időzítőben, vagy írd be kézzel'}
         </AppText>
       </View>
 
@@ -74,11 +99,7 @@ export default function StatsScreen() {
       <View style={styles.tiles}>
         <Tile label={`Összesen (${range} nap)`} value={fmt(stats.totalMs)} />
         <Tile label="Napi átlag" value={fmt(stats.averageMs)} hint={`${range} nap alatt`} />
-        <Tile
-          label="Átlag tanulós napokon"
-          value={fmt(stats.averageStudyDayMs)}
-          hint={`${stats.studyDays} napon tanultál`}
-        />
+        <Tile label="Átlag tanulós napokon" value={fmt(stats.averageStudyDayMs)} hint={`${stats.studyDays} napon tanultál`} />
         <Tile
           label="Legjobb nap"
           value={stats.best ? fmt(stats.best.ms) : '–'}
@@ -98,10 +119,18 @@ export default function StatsScreen() {
           )}
         </View>
         {history.length === 0 ? (
-          <AppText color="inkMuted">Még nincs mentett tanulás. Az időzítő minden körét ide írja, napokra bontva.</AppText>
+          <AppText color="inkMuted">
+            Még nincs mentett tanulás. Az időzítő minden körét ide írja, napokra bontva. Ha időzítő nélkül tanultál, a Beírás gombbal add
+            hozzá.
+          </AppText>
         ) : (
           history.slice(0, historyShown).map((d) => (
-            <View key={d.key} style={styles.dayRow}>
+            <Pressable
+              key={d.key}
+              accessibilityRole="button"
+              accessibilityHint="Idő hozzáadása vagy javítása ezen a napon"
+              onPress={() => setEntryDay(d.key)}
+              style={({ pressed }) => [styles.dayRow, pressed && styles.pressed]}>
               <View style={styles.dayText}>
                 <AppText variant="body" style={styles.flex} numberOfLines={1}>
                   {capitalize(formatLongDay(parseDayKey(d.key)))}
@@ -111,7 +140,7 @@ export default function StatsScreen() {
               <View style={styles.dayTrack}>
                 <View style={[styles.dayFill, { width: `${(d.ms / maxDay) * 100}%` }]} />
               </View>
-            </View>
+            </Pressable>
           ))
         )}
         {history.length > historyShown && (
@@ -120,6 +149,8 @@ export default function StatsScreen() {
           </AppText>
         )}
       </View>
+
+      <ManualEntrySheet day={entryDay} onClose={() => setEntryDay(null)} />
     </Screen>
   );
 }
@@ -155,6 +186,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  addButton: {
+    height: 44,
+    paddingHorizontal: 16,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.blue,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  pressed: { opacity: 0.6 },
   hero: { backgroundColor: Colors.blue, borderRadius: Radius.card, padding: Spacing.lg, gap: Spacing.xs },
   card: { backgroundColor: Colors.surface, borderRadius: Radius.card, padding: Spacing.md, gap: Spacing.sm },
   cardHead: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, flexWrap: 'wrap' },
