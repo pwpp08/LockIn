@@ -16,10 +16,12 @@ type AppBlockerNative = {
   isBatteryUnrestricted(): boolean;
   /** Shows the system dialog that lets the app run unrestricted in the background. */
   requestBatteryUnrestricted(): void;
-  /** App info screen: battery use lives here. */
+  /** App info screen: battery use, and the ⋮ → "Allow restricted settings" switch, live here. */
   openAppDetails(): void;
   /** Apps with a launcher icon, sorted by name; our own app is left out. */
   getLaunchableApps(): LaunchableApp[];
+  /** An app's launcher icon as a PNG data URI, `size` px square; null when the app isn't installed. */
+  getAppIcon(packageName: string, size: number): string | null;
   /** Lock rules and settings, as JSON (see features/locks/sync.ts). */
   setConfig(json: string): void;
   /** { "YYYY-MM-DD": { total, done } } for the coming days. */
