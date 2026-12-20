@@ -84,8 +84,10 @@ export default function FocusScreen() {
 function FocusRun({ timer, run, locked }: { timer: TimerApi; run: Run; locked: boolean }) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const domeWidth = Math.min(width, 560);
-  const clockSize = Math.min(width * 0.25, height * 0.13, 150);
+  // A tablet on its side: the dome on the left, the clock and buttons on the right.
+  const side = width > height && width >= 900;
+  const domeWidth = side ? Math.min(width * 0.46, height * 1.2, 620) : Math.min(width, 560);
+  const clockSize = side ? Math.min(width * 0.12, height * 0.16, 150) : Math.min(width * 0.25, height * 0.13, 150);
 
   const segment = current(run);
   const next = run.segments[run.index + 1];
@@ -113,8 +115,13 @@ function FocusRun({ timer, run, locked }: { timer: TimerApi; run: Run; locked: b
   );
 
   return (
-    <>
-      <View style={[styles.content, { paddingTop: insets.top + Spacing.md }]}>
+    <View style={side ? styles.sideBySide : styles.stacked}>
+      <View
+        style={[
+          styles.content,
+          { paddingTop: insets.top + Spacing.md },
+          side && { paddingBottom: insets.bottom + Spacing.lg, paddingRight: insets.right + Spacing.lg },
+        ]}>
         <View style={styles.topBar}>
           {locked ? (
             <Pressable
@@ -191,7 +198,7 @@ function FocusRun({ timer, run, locked }: { timer: TimerApi; run: Run; locked: b
         accessibilityRole="button"
         accessibilityLabel={paused ? 'Folytatás' : 'Szüneteltetés'}
         onPress={paused ? timer.resume : timer.pause}
-        style={styles.domeArea}>
+        style={[styles.domeArea, side && styles.domeAreaSide]}>
         <Animated.View style={[styles.domeWrap, bounceStyle]}>
           <Dome
             width={domeWidth}
@@ -204,7 +211,7 @@ function FocusRun({ timer, run, locked }: { timer: TimerApi; run: Run; locked: b
           />
         </Animated.View>
       </Pressable>
-    </>
+    </View>
   );
 }
 
@@ -233,7 +240,11 @@ const styles = StyleSheet.create({
   clockBlock: { alignItems: 'center', gap: Spacing.sm },
   strip: { width: '100%', maxWidth: 420, alignSelf: 'center' },
   spacer: { flex: 1 },
+  stacked: { flex: 1 },
+  // Row-reversed: the dome (second in the tree) sits on the left.
+  sideBySide: { flex: 1, flexDirection: 'row-reverse' },
   domeArea: { alignItems: 'center', marginTop: Spacing.lg },
+  domeAreaSide: { flex: 1, justifyContent: 'flex-end', marginTop: 0 },
   domeWrap: { transformOrigin: 'bottom' },
   light: { color: Colors.ink },
   dim: { color: Colors.nightText, textAlign: 'center' },

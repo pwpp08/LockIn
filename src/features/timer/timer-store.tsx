@@ -7,6 +7,7 @@ import * as feedback from '@/features/timer/feedback';
 import { askForTimerNotifications, syncTimerToSystem } from '@/features/timer/lock-screen';
 import * as T from '@/features/timer/model';
 import { loadJson, saveJson } from '@/lib/kv';
+import { onSyncedChange } from '@/lib/kv-events';
 
 const DRAFT_KEY = 'timer.draft';
 const RUN_KEY = 'timer.run';
@@ -82,6 +83,16 @@ function useTimerState() {
     setTemplatesState(next);
     saveJson(TEMPLATES_KEY, next);
   }, []);
+
+  // Chains saved on the other device (sync has already stored them here).
+  useEffect(
+    () =>
+      onSyncedChange<T.Template[]>(TEMPLATES_KEY, (next) => {
+        templatesRef.current = next;
+        setTemplatesState(next);
+      }),
+    [],
+  );
 
   const setActive = useCallback((id: string | null) => {
     activeRef.current = id;

@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 
 import { formatDayTitle, parseDayKey } from '@/lib/dates';
 import { loadJson, saveJson } from '@/lib/kv';
+import { onFlushRequest, onSyncedChange } from '@/lib/kv-events';
 
 import { sweepUnusedImages } from './images';
 
@@ -59,6 +60,19 @@ function flush() {
 // Typing changes the notes on every key, so writes are batched; leaving the app saves at once.
 AppState.addEventListener('change', (state) => {
   if (state !== 'active') flush();
+});
+
+// Sync reads the device copy, so it first saves what is still waiting in the batch.
+onFlushRequest(() => {
+  if (saveTimer) flush();
+});
+
+// Changes from the other device (already saved on this one by sync).
+onSyncedChange<Note[]>(KEY, (next) => {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  notes = next;
+  listeners.forEach((listener) => listener());
 });
 
 function commit(next: Note[]) {
