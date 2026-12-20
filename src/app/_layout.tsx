@@ -20,12 +20,14 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { ConfirmHost } from '@/components/confirm-host';
 import { Colors } from '@/constants/theme';
 import { useLockSync } from '@/features/locks/sync';
+import { useReminderSync } from '@/features/notes/reminders';
 import { stopAlert } from '@/features/timer/alerts';
 import { useTimerOverLockScreen } from '@/features/timer/lock-screen';
 import { TimerProvider, useTimer } from '@/features/timer/timer-store';
 import { UpdatePrompt } from '@/features/update/update-prompt';
 import { autoCheck } from '@/features/update/updater';
 import { AuthProvider } from '@/lib/auth';
+import { useBackIsDone } from '@/lib/back-is-done';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -52,6 +54,8 @@ export default function RootLayout() {
       <AuthProvider>
         <TimerProvider>
           <LockSync />
+          <ReminderSync />
+          <BackIsDone />
           <UpdateCheck />
           <TimerOverLockScreen />
           <UpdatePrompt />
@@ -106,5 +110,17 @@ function UpdateCheck() {
 /** Pushes today's tasks and the lock rules to the phone's blocker (no-op on web). */
 function LockSync() {
   useLockSync();
+  return null;
+}
+
+/** Schedules the notifications of tasks planned with a reminder. */
+function ReminderSync() {
+  useReminderSync();
+  return null;
+}
+
+/** Back while typing closes the keyboard, like "Kész". */
+function BackIsDone() {
+  useBackIsDone();
   return null;
 }

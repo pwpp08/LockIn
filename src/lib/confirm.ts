@@ -1,6 +1,15 @@
 import { useSyncExternalStore } from 'react';
 
-export type ConfirmRequest = { title: string; message: string; yesLabel: string; onYes(): void };
+export type ConfirmRequest = {
+  title: string;
+  message: string;
+  yesLabel: string;
+  onYes(): void;
+  /** The other button; "Mégse" when not given. */
+  noLabel?: string;
+  /** 'danger' (red, the default) for deleting; 'accent' (blue) for a plain yes. */
+  tone?: 'danger' | 'accent';
+};
 
 let pending: ConfirmRequest | null = null;
 const listeners = new Set<() => void>();
@@ -11,8 +20,14 @@ function set(next: ConfirmRequest | null) {
 }
 
 /** A yes/no dialog in the app's own style; `onYes` runs only after the user confirms. */
-export function confirmAction(title: string, message: string, yesLabel: string, onYes: () => void) {
-  set({ title, message, yesLabel, onYes });
+export function confirmAction(
+  title: string,
+  message: string,
+  yesLabel: string,
+  onYes: () => void,
+  options?: Pick<ConfirmRequest, 'noLabel' | 'tone'>,
+) {
+  set({ title, message, yesLabel, onYes, ...options });
 }
 
 export function closeConfirm() {
