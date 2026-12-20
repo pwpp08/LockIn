@@ -1,10 +1,16 @@
+import * as Haptics from 'expo-haptics';
 import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import Animated, { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { AppText } from '@/components/app-text';
 import { PillButton } from '@/components/pill-button';
 import { Colors, MaxContentWidth, Radius, Spacing } from '@/constants/theme';
+import { EventSheet, type EventDraft } from '@/features/calendar/event-sheet';
+import { eventsOn, useEvents, type CalendarEvent } from '@/features/calendar/events';
 
 import { colorOf } from './categories';
 import { dayPage, formatMinutes, formatTimeRange, indentOf, isTask, isTimed, sortByTime, type Block, type Note } from './model';
@@ -24,15 +30,58 @@ const DURATIONS = [15, 30, 45, 60, 90, 120, 180];
 const plannable = (blocks: Block[]) => blocks.filter((b) => isTask(b) && indentOf(b) === 0 && b.text.trim() !== '');
 
 const endOf = (b: Block) => (typeof b.end === 'number' ? b.end : (b.start ?? 0) + (ROUGH_HEIGHT / HOUR) * 60);
+/** How long a new event made by holding one finger is. */
+const NEW_LENGTH = 60;
+const HOLD_MS = 350;
+
+/** One thing drawn on the timeline: a planned task, or a calendar event's part on this day. */
+type Item =
+  | { kind: 'task'; id: string; block: Block; start: number; end: number }
+  | {
+      kind: 'event';
+      id: string;
+      event: CalendarEvent;
+      start: number;
+      end: number;
+    };
+
+const toMinutes = (time: string | null, fallback: number) => {
+  if (!time) return fallback;
+  const [h, m] = time.split(':').map(Number);
+  return h * 60 + m;
+};
+
+/** "HH:MM" for the event sheet; 1440 is written as the last minute of the day. */
+const toTime = (minutes: number) => {
+  const m = Math.min(23 * 60 + 59, Math.max(0, minutes));
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+};
+
+/** The timed events on `day`; one that runs over midnight shows its part on this day. */
+function eventItems(events: CalendarEvent[], day: string): Item[] {
+  return eventsOn(events, day)
+    .filter((e) => !e.allDay)
+    .map((event) => {
+      const start = event.start === day ? toMinutes(event.startTime, 0) : 0;
+      const end = event.end === day ? toMinutes(event.endTime, 1440) : 1440;
+      return {
+        kind: 'event' as const,
+        id: event.id,
+        event,
+        start,
+        end: Math.max(end, start + STEP),
+      };
+    });
+}
 
 /**
- * Lays overlapping tasks side by side: each gets a lane, and every task in a
+ * Lays overlapping items side by side: each gets a lane, and every item in a
  * cluster of overlapping ones shares the cluster's lane count.
  */
-function layout(tasks: Block[]): { block: Block; lane: number; lanes: number }[] {
-  const sorted = [...tasks].sort((a, b) => (a.start ?? 0) - (b.start ?? 0) || endOf(b) - endOf(a));
-  const out: { block: Block; lane: number; lanes: number }[] = [];
-  let cluster: { block: Block; lane: number; lanes: number }[] = [];
+function layout(items: Item[]): { item: Item; lane: number; lanes: number }[] {
+  const sorted = [...items].sort((a, b) => a.start - b.start || b.end - a.end);
+  const out: { item: Item; lane: number; lanes: number }[] = [];
+  let cluster: { item: Item; lane: number; lanes: number }[] = [];
   let laneEnds: number[] = [];
   let clusterEnd = -1;
   const close = () => {
@@ -41,14 +90,13 @@ function layout(tasks: Block[]): { block: Block; lane: number; lanes: number }[]
     cluster = [];
     laneEnds = [];
   };
-  for (const block of sorted) {
-    const start = block.start ?? 0;
-    if (start >= clusterEnd) close();
-    let lane = laneEnds.findIndex((end) => end <= start);
+  for (const item of sorted) {
+    if (item.start >= clusterEnd) close();
+    let lane = laneEnds.findIndex((end) => end <= item.start);
     if (lane < 0) lane = laneEnds.length;
-    laneEnds[lane] = endOf(block);
-    clusterEnd = Math.max(clusterEnd, endOf(block));
-    cluster.push({ block, lane, lanes: 0 });
+    laneEnds[lane] = item.end;
+    clusterEnd = Math.max(clusterEnd, item.end);
+    cluster.push({ item, lane, lanes: 0 });
   }
   close();
   return out;
@@ -69,11 +117,15 @@ function useNowMinutes(active: boolean): number {
 }
 
 type Editing = { blockId: string | null; start: number };
+/** The new event being drawn by holding the timeline, in minutes. */
+type Ghost = { start: number; end: number };
 
 /**
  * The day split into hours, below the day's list. Tap a task (or an empty hour)
  * to plan when it happens: from–to, or just roughly when. Planned tasks also put
- * the checklist above in their time order.
+ * the checklist above in their time order. Holding the timeline makes a new
+ * event where the finger is (two fingers: from one to the other); the day's
+ * calendar events show here too.
  */
 export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: string; isToday: boolean }) {
   const blocks = dayPage(notes, day)?.blocks ?? [];
@@ -81,14 +133,124 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
   const timed = tasks.filter(isTimed);
   const unplanned = tasks.filter((b) => !isTimed(b));
   const [editing, setEditing] = useState<Editing | null>(null);
+  const [ghost, setGhost] = useState<Ghost | null>(null);
+  const [eventDraft, setEventDraft] = useState<EventDraft | null>(null);
   const now = useNowMinutes(isToday);
+  const allEvents = useEvents();
+  const allDayEvents = eventsOn(allEvents, day).filter((e) => e.allDay);
+  const items: Item[] = [
+    ...timed.map((block) => ({
+      kind: 'task' as const,
+      id: block.id,
+      block,
+      start: block.start ?? 0,
+      end: endOf(block),
+    })),
+    ...eventItems(allEvents, day),
+  ];
 
-  const earliest = Math.min(...timed.map((b) => b.start ?? 1440), isToday ? now : 1440);
-  const latest = Math.max(...timed.map(endOf), isToday ? now : 0);
+  const earliest = Math.min(...items.map((i) => i.start), isToday ? now : 1440);
+  const latest = Math.max(...items.map((i) => i.end), isToday ? now : 0);
   const firstHour = Math.min(DEFAULT_FIRST_HOUR, Math.floor(earliest / 60));
   const lastHour = Math.min(24, Math.max(DEFAULT_LAST_HOUR, Math.ceil(latest / 60)));
   const hours = Array.from({ length: lastHour - firstHour }, (_, i) => firstHour + i);
   const y = (minutes: number) => ((minutes - firstHour * 60) / 60) * HOUR;
+
+  const firstMinute = useSharedValue(firstHour * 60);
+  const lastMinute = useSharedValue(lastHour * 60);
+  useEffect(() => {
+    firstMinute.set(firstHour * 60);
+    lastMinute.set(lastHour * 60);
+  }, [firstHour, lastHour, firstMinute, lastMinute]);
+
+  const showGhost = (start: number, end: number, buzz: boolean) => {
+    setGhost({ start, end });
+    if (buzz) Haptics.selectionAsync();
+  };
+  const openGhost = (start: number, end: number) => {
+    setGhost({ start, end });
+    setEventDraft({
+      range: { start: day, end: day },
+      times: { start: toTime(start), end: toTime(end) },
+    });
+  };
+  const closeEventSheet = () => {
+    setEventDraft(null);
+    setGhost(null);
+  };
+
+  // Fingers on the timeline (y in the grid), the new event's minutes while holding, and
+  // whether a second finger came, after which the length stays what the two fingers set.
+  const touches = useSharedValue<{ id: number; y: number }[]>([]);
+  const holding = useSharedValue(false);
+  const twoFingers = useSharedValue(false);
+  const drawn = useSharedValue({ start: -1, end: -1 });
+
+  const draw = (first: boolean) => {
+    'worklet';
+    const list = touches.get();
+    if (list.length === 0) return;
+    const lo = firstMinute.get();
+    const hi = lastMinute.get();
+    const minuteAt = (y: number) => lo + (y / HOUR) * 60;
+    const snap = (m: number) => Math.round(m / STEP) * STEP;
+    let start: number;
+    let end: number;
+    if (list.length >= 2) {
+      twoFingers.set(true);
+      const ys = list.map((t) => t.y);
+      start = snap(minuteAt(Math.min(...ys)));
+      end = snap(minuteAt(Math.max(...ys)));
+    } else if (!twoFingers.get()) {
+      start = Math.floor(minuteAt(list[0].y) / STEP) * STEP;
+      end = start + NEW_LENGTH;
+    } else {
+      return;
+    }
+    start = Math.max(lo, Math.min(hi - STEP, start));
+    end = Math.max(start + STEP, Math.min(hi, end));
+    const prev = drawn.get();
+    if (prev.start === start && prev.end === end) return;
+    drawn.set({ start, end });
+    scheduleOnRN(showGhost, start, end, !first);
+  };
+
+  const hold = usePanGesture({
+    activateAfterLongPress: HOLD_MS,
+    onTouchesDown: (e) => {
+      'worklet';
+      touches.set(e.allTouches.map((t) => ({ id: t.id, y: t.y })));
+      if (holding.get()) draw(false);
+    },
+    onTouchesMove: (e) => {
+      'worklet';
+      touches.set(e.allTouches.map((t) => ({ id: t.id, y: t.y })));
+      if (holding.get()) draw(false);
+    },
+    onTouchesUp: (e) => {
+      'worklet';
+      const gone = e.changedTouches.map((t) => t.id);
+      touches.set(touches.get().filter((t) => !gone.includes(t.id)));
+    },
+    onActivate: () => {
+      'worklet';
+      holding.set(true);
+      scheduleOnRN(Haptics.impactAsync, Haptics.ImpactFeedbackStyle.Medium);
+      draw(true);
+    },
+    onDeactivate: () => {
+      'worklet';
+      const { start, end } = drawn.get();
+      if (holding.get() && start >= 0) scheduleOnRN(openGhost, start, end);
+    },
+    onFinalize: () => {
+      'worklet';
+      holding.set(false);
+      twoFingers.set(false);
+      touches.set([]);
+      drawn.set({ start: -1, end: -1 });
+    },
+  });
 
   const save = (blockId: string, change: Pick<Block, 'start' | 'end'>) => {
     const current = getDayPage(day)?.blocks ?? [];
@@ -109,7 +271,7 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
 
       {tasks.length === 0 ? (
         <AppText variant="small" color="inkMuted">
-          Írj fel feladatokat, aztán itt beoszthatod, mikor csinálod őket.
+          Tartsd lenyomva az idővonalat egy új eseményhez. Két ujjal a hosszát is megadhatod.
         </AppText>
       ) : unplanned.length > 0 ? (
         <View style={styles.pending}>
@@ -122,7 +284,12 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
                 key={b.id}
                 accessibilityRole="button"
                 accessibilityLabel={`${b.text} beosztása`}
-                onPress={() => setEditing({ blockId: b.id, start: defaultStart(timed, isToday ? now : null) })}
+                onPress={() =>
+                  setEditing({
+                    blockId: b.id,
+                    start: defaultStart(timed, isToday ? now : null),
+                  })
+                }
                 style={({ pressed }) => [styles.chip, pressed && styles.pressed]}>
                 <View style={[styles.chipDot, { backgroundColor: colorOf(b.color) ?? Colors.blue }]} />
                 <AppText variant="small" numberOfLines={1} style={[styles.chipText, b.done && styles.doneText]}>
@@ -134,76 +301,160 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
         </View>
       ) : null}
 
-      <View style={[styles.grid, { height: hours.length * HOUR }]}>
-        {hours.map((hour) => (
-          <Pressable
-            key={hour}
-            accessibilityRole="button"
-            accessibilityLabel={`${hour}:00 beosztása`}
-            disabled={tasks.length === 0}
-            onPress={(e) => {
-              const offset = Math.floor((e.nativeEvent.locationY / HOUR) * 2) * 30;
-              setEditing({ blockId: null, start: hour * 60 + Math.max(0, Math.min(30, offset)) });
-            }}
-            style={({ pressed }) => [styles.hourRow, { top: (hour - firstHour) * HOUR }, pressed && styles.hourPressed]}>
-            <AppText variant="small" color="inkMuted" style={styles.hourLabel}>
-              {`${hour}:00`}
-            </AppText>
-            <View style={styles.hourLine} />
-          </Pressable>
-        ))}
-
-        <View pointerEvents="box-none" style={styles.lane}>
-          {layout(timed).map(({ block, lane, lanes }) => {
-            const start = block.start ?? 0;
-            const rough = typeof block.end !== 'number';
-            const top = y(start);
-            const height = rough ? ROUGH_HEIGHT : Math.max(MIN_HEIGHT, y(block.end ?? start) - top - 2);
-            const tint = colorOf(block.color) ?? Colors.blue;
-            return (
-              <Pressable
-                key={block.id}
-                accessibilityRole="button"
-                accessibilityLabel={`${block.text}, ${formatTimeRange(block)}`}
-                onPress={() => setEditing({ blockId: block.id, start })}
-                style={({ pressed }) => [
-                  styles.event,
-                  {
-                    top,
-                    height,
-                    left: `${(lane / lanes) * 100}%`,
-                    width: `${100 / lanes}%`,
-                    backgroundColor: rough ? Colors.surfaceHigh : tint,
-                    borderColor: tint,
-                  },
-                  rough && styles.eventRough,
-                  block.done && styles.eventDone,
-                  pressed && styles.pressed,
-                ]}>
-                <AppText
-                  variant="small"
-                  color={rough ? 'ink' : 'onAccent'}
-                  numberOfLines={height > 44 ? 2 : 1}
-                  style={[styles.eventTitle, block.done && styles.doneText]}>
-                  {block.text}
-                </AppText>
-                {(height > 40 || lanes === 1) && (
-                  <AppText variant="small" color={rough ? 'inkMuted' : 'onAccent'} numberOfLines={1} style={styles.eventTime}>
-                    {formatTimeRange(block)}
-                  </AppText>
-                )}
-              </Pressable>
-            );
-          })}
+      {allDayEvents.length > 0 && (
+        <View style={styles.chips}>
+          {allDayEvents.map((event) => (
+            <Pressable
+              key={event.id}
+              accessibilityRole="button"
+              accessibilityLabel={`${event.title || 'Esemény'}, egész nap`}
+              onPress={() => setEventDraft({ event })}
+              style={({ pressed }) => [styles.chip, { backgroundColor: colorOf(event.color) ?? Colors.blue }, pressed && styles.pressed]}>
+              <AppText variant="small" color="onAccent" numberOfLines={1} style={styles.chipText}>
+                {event.title || 'Esemény'}
+              </AppText>
+            </Pressable>
+          ))}
         </View>
+      )}
 
-        {isToday && now >= firstHour * 60 && now <= lastHour * 60 && (
-          <View pointerEvents="none" style={[styles.now, { top: y(now) - 1 }]}>
-            <View style={styles.nowDot} />
-            <View style={styles.nowLine} />
+      <GestureDetector gesture={hold}>
+        <Animated.View collapsable={false} style={[styles.grid, { height: hours.length * HOUR }]}>
+          {hours.map((hour) => (
+            <Pressable
+              key={hour}
+              accessibilityRole="button"
+              accessibilityLabel={`${hour}:00 beosztása`}
+              disabled={tasks.length === 0}
+              onPress={(e) => {
+                const offset = Math.floor((e.nativeEvent.locationY / HOUR) * 2) * 30;
+                setEditing({
+                  blockId: null,
+                  start: hour * 60 + Math.max(0, Math.min(30, offset)),
+                });
+              }}
+              style={({ pressed }) => [styles.hourRow, { top: (hour - firstHour) * HOUR }, pressed && styles.hourPressed]}>
+              <AppText variant="small" color="inkMuted" style={styles.hourLabel}>
+                {`${hour}:00`}
+              </AppText>
+              <View style={styles.hourLine} />
+            </Pressable>
+          ))}
+
+          <View pointerEvents="box-none" style={styles.lane}>
+            {layout(items).map(({ item, lane, lanes }) => {
+              const position = {
+                left: `${(lane / lanes) * 100}%` as const,
+                width: `${100 / lanes}%` as const,
+              };
+              if (item.kind === 'event') {
+                const { event } = item;
+                const top = y(item.start);
+                const height = Math.max(MIN_HEIGHT, y(item.end) - top - 2);
+                const tint = colorOf(event.color) ?? Colors.blue;
+                const range = `${formatMinutes(item.start)}–${item.end >= 1440 ? '24:00' : formatMinutes(item.end)}`;
+                return (
+                  <Pressable
+                    key={item.id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${event.title || 'Esemény'}, ${range}`}
+                    onPress={() => setEventDraft({ event })}
+                    style={({ pressed }) => [
+                      styles.event,
+                      {
+                        top,
+                        height,
+                        ...position,
+                        backgroundColor: tint,
+                        borderColor: tint,
+                      },
+                      pressed && styles.pressed,
+                    ]}>
+                    <AppText variant="small" color="onAccent" numberOfLines={height > 44 ? 2 : 1} style={styles.eventTitle}>
+                      {event.title || 'Esemény'}
+                    </AppText>
+                    {(height > 40 || lanes === 1) && (
+                      <AppText variant="small" color="onAccent" numberOfLines={1} style={styles.eventTime}>
+                        {range}
+                      </AppText>
+                    )}
+                  </Pressable>
+                );
+              }
+              const { block } = item;
+              const start = item.start;
+              const rough = typeof block.end !== 'number';
+              const top = y(start);
+              const height = rough ? ROUGH_HEIGHT : Math.max(MIN_HEIGHT, y(block.end ?? start) - top - 2);
+              const tint = colorOf(block.color) ?? Colors.blue;
+              return (
+                <Pressable
+                  key={block.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${block.text}, ${formatTimeRange(block)}`}
+                  onPress={() => setEditing({ blockId: block.id, start })}
+                  style={({ pressed }) => [
+                    styles.event,
+                    {
+                      top,
+                      height,
+                      ...position,
+                      backgroundColor: rough ? Colors.surfaceHigh : tint,
+                      borderColor: tint,
+                    },
+                    rough && styles.eventRough,
+                    block.done && styles.eventDone,
+                    pressed && styles.pressed,
+                  ]}>
+                  <AppText
+                    variant="small"
+                    color={rough ? 'ink' : 'onAccent'}
+                    numberOfLines={height > 44 ? 2 : 1}
+                    style={[styles.eventTitle, block.done && styles.doneText]}>
+                    {block.text}
+                  </AppText>
+                  {(height > 40 || lanes === 1) && (
+                    <AppText variant="small" color={rough ? 'inkMuted' : 'onAccent'} numberOfLines={1} style={styles.eventTime}>
+                      {formatTimeRange(block)}
+                    </AppText>
+                  )}
+                </Pressable>
+              );
+            })}
+
+            {ghost && (
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.event,
+                  styles.ghost,
+                  {
+                    top: y(ghost.start),
+                    height: Math.max(MIN_HEIGHT, y(ghost.end) - y(ghost.start) - 2),
+                    left: 0,
+                    width: '100%',
+                  },
+                ]}>
+                <AppText variant="small" style={styles.eventTitle}>
+                  Új esemény
+                </AppText>
+                <AppText variant="small" color="inkMuted" numberOfLines={1}>
+                  {`${formatMinutes(ghost.start)}–${ghost.end >= 1440 ? '24:00' : formatMinutes(ghost.end)}`}
+                </AppText>
+              </View>
+            )}
           </View>
-        )}
-      </View>
+
+          {isToday && now >= firstHour * 60 && now <= lastHour * 60 && (
+            <View pointerEvents="none" style={[styles.now, { top: y(now) - 1 }]}>
+              <View style={styles.nowDot} />
+              <View style={styles.nowLine} />
+            </View>
+          )}
+        </Animated.View>
+      </GestureDetector>
+
+      <EventSheet draft={eventDraft} onClose={closeEventSheet} />
 
       {editing && (
         <TimeSheet
@@ -333,12 +584,7 @@ function TimeEditor({
 
       <View style={styles.actions}>
         {wasTimed && (
-          <PillButton
-            label="Kivétel"
-            kind="outline"
-            style={styles.action}
-            onPress={() => onSave(block.id, { start: null, end: null })}
-          />
+          <PillButton label="Kivétel" kind="outline" style={styles.action} onPress={() => onSave(block.id, { start: null, end: null })} />
         )}
         {!wasTimed && <PillButton label="Mégse" kind="outline" style={styles.action} onPress={onClose} />}
         <PillButton label="Mentés" style={styles.action} onPress={() => onSave(block.id, { start, end })} />
@@ -396,8 +642,18 @@ const LABEL_WIDTH = 46;
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  card: { backgroundColor: Colors.surface, borderRadius: Radius.card, padding: Spacing.md, paddingLeft: Spacing.lg, gap: Spacing.md },
-  titleRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
+  card: {
+    backgroundColor: Colors.surface,
+    borderRadius: Radius.card,
+    padding: Spacing.md,
+    paddingLeft: Spacing.lg,
+    gap: Spacing.md,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+  },
   pending: { gap: Spacing.sm },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   chip: {
@@ -415,11 +671,24 @@ const styles = StyleSheet.create({
   doneText: { textDecorationLine: 'line-through', opacity: 0.7 },
   pressed: { opacity: 0.75 },
   grid: { position: 'relative', marginTop: Spacing.xs },
-  hourRow: { position: 'absolute', left: 0, right: 0, height: HOUR, flexDirection: 'row', alignItems: 'flex-start' },
+  hourRow: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: HOUR,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
   hourPressed: { backgroundColor: Colors.blueMist },
   hourLabel: { width: LABEL_WIDTH, marginTop: -9 },
   hourLine: { flex: 1, height: 1, backgroundColor: Colors.line },
-  lane: { position: 'absolute', top: 0, bottom: 0, left: LABEL_WIDTH, right: 0 },
+  lane: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: LABEL_WIDTH,
+    right: 0,
+  },
   event: {
     position: 'absolute',
     borderRadius: 10,
@@ -430,13 +699,36 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   eventRough: { borderStyle: 'dashed' },
+  ghost: {
+    backgroundColor: Colors.surfaceHigh,
+    borderColor: Colors.ink,
+    shadowColor: '#000',
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 6,
+  },
   eventDone: { opacity: 0.5 },
   eventTitle: { fontWeight: '600' },
   eventTime: { opacity: 0.8 },
-  now: { position: 'absolute', left: LABEL_WIDTH - 5, right: 0, flexDirection: 'row', alignItems: 'center' },
-  nowDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: Colors.pink },
-  nowLine: { flex: 1, height: 2, backgroundColor: Colors.pink },
-  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0, 0, 0, 0.55)' },
+  now: {
+    position: 'absolute',
+    left: LABEL_WIDTH - 5,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  nowDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: Colors.orange,
+  },
+  nowLine: { flex: 1, height: 2, backgroundColor: Colors.orange },
+  backdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+  },
   sheet: {
     position: 'absolute',
     left: 0,

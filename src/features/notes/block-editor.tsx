@@ -12,7 +12,7 @@ import { SwipeToDelete } from '@/components/swipe-to-delete';
 import { Colors, MaxContentWidth, Radius, Spacing, TabBarSpace, Type } from '@/constants/theme';
 import { DayPickerSheet } from '@/features/calendar/day-picker';
 
-import { PALETTE, colorOf, useCategoryNames } from './categories';
+import { PALETTE, colorKey, colorOf, useCategoryNames } from './categories';
 import {
   IMPORTANCE_LABEL,
   canIndent,
@@ -529,7 +529,7 @@ function Toolbar({
           </Svg>
         </Pressable>
         {PALETTE.map((p) => {
-          const active = block.color === p.key;
+          const active = colorKey(block.color) === p.key;
           const name = names[p.key]?.trim();
           return (
             <Pressable
