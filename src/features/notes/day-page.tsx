@@ -1,5 +1,8 @@
+import { router } from 'expo-router';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+
+import AppBlocker from '@modules/app-blocker';
 
 import { AppText } from '@/components/app-text';
 import { Dome, type DomeAccessory, type DomeMood } from '@/components/dome';
@@ -101,6 +104,19 @@ function LockLine() {
   if (rules.length === 0) return null;
   const locked = states.filter((s) => s.locking);
   const waiting = states.filter((s) => !s.locking && s.rule.enabled && s.rule.packages.length > 0);
+  // Saying "zárva" is only true when the phone can actually cover the app.
+  const enforced =
+    AppBlocker == null ||
+    (AppBlocker.hasUsageAccess() && AppBlocker.canCoverApps() && AppBlocker.isMonitorRunning());
+  if (locked.length > 0 && !enforced) {
+    return (
+      <Pressable style={styles.lockLine} onPress={() => router.push('/zarak')}>
+        <AppText variant="small" color="orange" style={styles.flex} numberOfLines={2}>
+          {`${locked.map((s) => ruleAppsLabel(s.rule)).join(', ')} még nincs zárva: állítsd be a Zárak fülön`}
+        </AppText>
+      </Pressable>
+    );
+  }
   return (
     <View style={styles.lockLine}>
       <Svg width={13} height={14} viewBox="0 0 16 16">

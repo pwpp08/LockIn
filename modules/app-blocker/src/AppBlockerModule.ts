@@ -12,6 +12,8 @@ type AppBlockerNative = {
   /** "Display over other apps": lets the blocker cover a locked app. */
   canCoverApps(): boolean;
   openOverlaySettings(): void;
+  /** Whether the background monitor that covers locked apps is running right now. */
+  isMonitorRunning(): boolean;
   /** True when Android won't stop the blocker to save battery ("Korlátlan"). */
   isBatteryUnrestricted(): boolean;
   /** Shows the system dialog that lets the app run unrestricted in the background. */
