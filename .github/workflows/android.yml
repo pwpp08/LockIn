@@ -1,18 +1,18 @@
 # Builds the Android APK in the cloud.
 #
-# - Every push (main and claude/** branches) and Run workflow without a version:
-#   builds the APK and attaches it to the run as the "lockin-apk" artifact
-#   (Actions → run → Artifacts). Only the newest build matters: starting one
-#   cancels any build still running.
-# - Actions → "Android APK" → Run workflow with a version (e.g. 1.2.0): also
-#   bumps app.json, commits it to main and publishes a GitHub release with
-#   lockin.apk, which the app's updater (Beállítások → Frissítés) picks up.
-#   This is what scripts/release.ps1 does on a PC.
+# - Push to main: builds the APK and publishes it as a GitHub release
+#   (lockin.apk, next patch version, e.g. 1.1.0 → 1.1.1). The app's updater
+#   (Beállítások → Frissítés) picks it up from there.
+# - Actions → "Android APK" → Run workflow on main: same, and you can type the
+#   version yourself (e.g. 1.2.0) and the release notes.
+# - Push to a claude/** branch: test build only, as the "lockin-apk" artifact
+#   (Actions → run → Artifacts, zipped). Not released.
+# Only the newest build matters: a new build cancels the one still running.
 #
 # Signing: the APK must be signed with keys/lockin.keystore, or Android refuses
 # to install it over the app already on the phone. Store that file as the
 # repository secret LOCKIN_KEYSTORE_BASE64 (base64 of the file). Without it the
-# build still runs, with a throwaway key, but it can't be released.
+# build still runs, with a throwaway key, but nothing is released.
 name: Android APK
 
 on:
@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Új verzió (pl. 1.2.0). Üresen csak buildel, nem ad ki.'
+        description: 'Verzió (pl. 1.2.0). Üresen: a legutóbbi kiadás +1 (1.1.0 → 1.1.1).'
         required: false
         default: ''
       notes:
@@ -29,10 +29,8 @@ on:
         required: false
         default: ''
 
-# One build at a time: a new one cancels the build still running. Releases have
-# their own group, so a push never cancels a release halfway.
 concurrency:
-  group: android-apk-${{ inputs.version != '' && 'release' || 'build' }}
+  group: android-apk-${{ github.ref == 'refs/heads/main' && 'main' || 'branches' }}
   cancel-in-progress: true
 
 permissions:
@@ -43,8 +41,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      RELEASE_VERSION: ${{ inputs.version }}
-      RELEASE_NOTES: ${{ inputs.notes }}
+      INPUT_VERSION: ${{ inputs.version }}
+      INPUT_NOTES: ${{ inputs.notes }}
+      # Builds from main are released; branch builds are only artifacts.
+      RELEASE: ${{ github.ref == 'refs/heads/main' }}
       NODE_ENV: production
     steps:
       - uses: actions/checkout@v4
@@ -81,20 +81,36 @@ jobs:
             echo "SIGNED=throwaway" >> "$GITHUB_ENV"
           fi
 
-      - name: Bump version
-        if: env.RELEASE_VERSION != ''
+      - name: Version
+        if: env.RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$SIGNED" != real ]; then
-            echo "::error::Kiadáshoz kell a LOCKIN_KEYSTORE_BASE64 secret."; exit 1
+            echo "::warning::Nincs LOCKIN_KEYSTORE_BASE64 secret, ezért ez a build nem lesz kiadva (nem települne a meglévő app fölé)."
+            echo "RELEASE=false" >> "$GITHUB_ENV"
+            exit 0
           fi
-          node -e '
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || echo "")
+          export LATEST="${latest#v}"
+          version=$(node -e '
             const fs = require("fs");
             const app = JSON.parse(fs.readFileSync("app.json", "utf8"));
-            app.expo.version = process.env.RELEASE_VERSION;
-            app.expo.android.versionCode = (app.expo.android.versionCode || 0) + 1;
+            let v = process.env.INPUT_VERSION.replace(/^v/, "");
+            if (!v) {
+              const base = (process.env.LATEST || app.expo.version).split(".").map(Number);
+              while (base.length < 3) base.push(0);
+              base[2] += 1;
+              v = base.join(".");
+            }
+            app.expo.version = v;
+            // Grows with every run, so Android always accepts the update.
+            app.expo.android.versionCode = 100 + Number(process.env.GITHUB_RUN_NUMBER);
             fs.writeFileSync("app.json", JSON.stringify(app, null, 2) + "\n");
-            console.log(`Version ${app.expo.version} (code ${app.expo.android.versionCode})`);
-          '
+            console.error(`Version ${v} (code ${app.expo.android.versionCode})`);
+            console.log(v);
+          ')
+          echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - run: npm ci
 
@@ -116,17 +132,14 @@ jobs:
           path: dist/lockin.apk
           retention-days: 30
 
-      - name: Commit version and publish release
-        if: env.RELEASE_VERSION != ''
+      - name: Publish release
+        if: env.RELEASE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app.json
-          git commit -m "Release $RELEASE_VERSION"
-          git push origin HEAD:${GITHUB_REF_NAME}
-          gh release create "v$RELEASE_VERSION" dist/lockin.apk \
-            --target "$(git rev-parse HEAD)" \
-            --title "LockIn $RELEASE_VERSION" \
-            --notes "${RELEASE_NOTES:-LockIn $RELEASE_VERSION}"
+          notes="${INPUT_NOTES:-${COMMIT_MSG:-LockIn $VERSION}}"
+          gh release create "v$VERSION" dist/lockin.apk \
+            --target "$GITHUB_SHA" \
+            --title "LockIn $VERSION" \
+            --notes "$notes"
