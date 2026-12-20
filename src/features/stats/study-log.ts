@@ -132,17 +132,26 @@ export function studyHistory(source: StudyLog): { key: string; ms: number }[] {
 /** A day can't hold more than this much study. */
 export const MAX_DAY_MS = 24 * 60 * 60_000;
 
-/** Study typed in by hand (no timer): adds `ms` to the day `key`. */
+/** The part of a day's total that came from the other synced devices (this device can't change it). */
+export function othersOnDay(key: string): number {
+  return (log[key] ?? 0) - (own[key] ?? 0);
+}
+
+/** Study typed in by hand (no timer): adds `ms` to the day `key` (on this device, so sync sends it). */
 export function addStudyOnDay(key: string, ms: number) {
   if (!(ms > 0)) return;
   setStudyOnDay(key, (log[key] ?? 0) + ms);
 }
 
-/** Sets a day's total by hand, to fix a wrong number. Zero removes the day. */
+/**
+ * Sets a day's total (all devices) by hand, to fix a wrong number. Only this device's part
+ * changes, so the total can't go below what the other devices logged. Zero clears this device's part.
+ */
 export function setStudyOnDay(key: string, ms: number) {
-  const next = { ...log };
-  const value = Math.min(MAX_DAY_MS, Math.max(0, Math.round(ms)));
-  if (value > 0) next[key] = value;
+  const next = { ...own };
+  const total = Math.min(MAX_DAY_MS, Math.max(0, Math.round(ms)));
+  const mine = Math.max(0, total - othersOnDay(key));
+  if (mine > 0) next[key] = mine;
   else delete next[key];
   commit(next);
 }

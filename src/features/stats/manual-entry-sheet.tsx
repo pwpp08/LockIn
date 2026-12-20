@@ -7,7 +7,7 @@ import { AppText } from '@/components/app-text';
 import { PillButton } from '@/components/pill-button';
 import { Colors, MaxContentWidth, Radius, Spacing } from '@/constants/theme';
 import { DayPickerSheet } from '@/features/calendar/day-picker';
-import { MAX_DAY_MS, addStudyOnDay, setStudyOnDay, useStudyLog } from '@/features/stats/study-log';
+import { MAX_DAY_MS, addStudyOnDay, othersOnDay, setStudyOnDay, useStudyLog } from '@/features/stats/study-log';
 import { formatMinutes } from '@/features/timer/model';
 import { addDays, dayKey, formatLongDay, parseDayKey } from '@/lib/dates';
 import { useToday } from '@/lib/use-today';
@@ -42,8 +42,10 @@ function SheetBody({ initialDay, onClose }: { initialDay: string; onClose(): voi
   const yesterdayKey = dayKey(addDays(today, -1));
   const isFuture = day > todayKey;
   const beforeMin = Math.round((log[day] ?? 0) / 60_000);
-  const afterMin = mode === 'add' ? Math.min(MAX_DAY_MIN, beforeMin + minutes) : minutes;
   const maxMinutes = mode === 'add' ? MAX_DAY_MIN - beforeMin : MAX_DAY_MIN;
+  /** In "Javítás", the other devices' time on the day stays: the total can't go below it. */
+  const minMinutes = mode === 'set' ? Math.ceil(othersOnDay(day) / 60_000) : 0;
+  const afterMin = mode === 'add' ? Math.min(MAX_DAY_MIN, beforeMin + minutes) : Math.max(minMinutes, minutes);
   const unchanged = afterMin === beforeMin;
 
   const switchMode = (next: Mode) => {
@@ -52,12 +54,17 @@ function SheetBody({ initialDay, onClose }: { initialDay: string; onClose(): voi
     // "Javítás" starts from what the day has now, so a small fix is a tap or two.
     setMinutes(next === 'set' ? beforeMin : 30);
   };
-  const clamp = (value: number) => Math.max(0, Math.min(maxMinutes, value));
+  const pickDay = (next: string) => {
+    setDay(next);
+    // "Javítás" shows the chosen day's own total.
+    if (mode === 'set') setMinutes(Math.round((log[next] ?? 0) / 60_000));
+  };
+  const clamp = (value: number) => Math.max(minMinutes, Math.min(maxMinutes, value));
 
   const save = () => {
     if (isFuture || unchanged) return;
     if (mode === 'add') addStudyOnDay(day, minutes * 60_000);
-    else setStudyOnDay(day, minutes * 60_000);
+    else setStudyOnDay(day, afterMin * 60_000);
     onClose();
   };
 
@@ -108,7 +115,7 @@ function SheetBody({ initialDay, onClose }: { initialDay: string; onClose(): voi
                 ['Ma', todayKey],
                 ['Tegnap', yesterdayKey],
               ].map(([label, key]) => (
-                <Chip key={key} label={label} active={day === key} onPress={() => setDay(key)} />
+                <Chip key={key} label={label} active={day === key} onPress={() => pickDay(key)} />
               ))}
               <Chip
                 label={day !== todayKey && day !== yesterdayKey ? dayLabel : 'Más nap…'}
@@ -141,7 +148,7 @@ function SheetBody({ initialDay, onClose }: { initialDay: string; onClose(): voi
           </AppText>
 
           <PillButton
-            label={mode === 'set' && minutes === 0 && beforeMin > 0 ? 'Nap törlése' : 'Mentés'}
+            label={mode === 'set' && afterMin === 0 && beforeMin > 0 ? 'Nap törlése' : 'Mentés'}
             onPress={save}
             disabled={isFuture || unchanged}
           />
@@ -152,7 +159,7 @@ function SheetBody({ initialDay, onClose }: { initialDay: string; onClose(): voi
         title="Melyik napon tanultál?"
         current={day}
         onPick={(picked) => {
-          setDay(picked);
+          pickDay(picked);
           setPicking(false);
         }}
         onClose={() => setPicking(false)}
