@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View, type GestureResponderEvent } from 'react-native';
-import { GestureDetector, usePanGesture, usePinchGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
@@ -11,106 +11,35 @@ import { AppText } from '@/components/app-text';
 import { PillButton } from '@/components/pill-button';
 import { Colors, MaxContentWidth, Radius, Spacing } from '@/constants/theme';
 import { EventSheet, type EventDraft } from '@/features/calendar/event-sheet';
-import { eventsOn, useEvents, type CalendarEvent } from '@/features/calendar/events';
+import { EventsStore, eventsOn, useEvents } from '@/features/calendar/events';
 import { confirmAction } from '@/lib/confirm';
-import { formatRelativeDay, parseDayKey } from '@/lib/dates';
+import { formatLongDay, formatRelativeDay, parseDayKey, startOfDay } from '@/lib/dates';
 
 import { colorOf } from './categories';
-import { dayPage, formatMinutes, formatTimeRange, indentOf, isTask, isTimed, sortByTime, type Block, type Note } from './model';
+import { DayDial, dialGeometry, type DialPress } from './day-dial';
+import { colorOfItem, dayItems, formatSpan, plannable, quiet, rangeOf, titleOf, toArcs, type Item } from './day-items';
+import { dayPage, formatMinutes, formatTimeRange, isTimed, sortByTime, type Block, type Note } from './model';
 import { allowReminders } from './reminders';
 import { NotesStore, getDayPage } from './store';
 
-/** Height of one hour on the timeline. */
-const HOUR = 60;
 const STEP = 15;
-/** A task with only a start ("around 9") is drawn this tall. */
-const ROUGH_HEIGHT = 30;
-const MIN_HEIGHT = 26;
-const DEFAULT_FIRST_HOUR = 7;
-const DEFAULT_LAST_HOUR = 23;
 const DURATIONS = [15, 30, 45, 60, 90, 120, 180];
-
-/** Top-level tasks with text: the ones that can be planned into the day. */
-const plannable = (blocks: Block[]) => blocks.filter((b) => isTask(b) && indentOf(b) === 0 && b.text.trim() !== '');
-
-const endOf = (b: Block) => (typeof b.end === 'number' ? b.end : (b.start ?? 0) + (ROUGH_HEIGHT / HOUR) * 60);
-/** How long a new event made by holding one finger is. */
+/** How long a new event dropped on the dial is, before the sheet sets its length. */
 const NEW_LENGTH = 60;
-const HOLD_MS = 350;
-/** Holding a task's chip this long picks it up to drop on an hour. */
+/** Holding a task's chip this long picks it up to drop on the dial. */
 const CHIP_HOLD_MS = 250;
 /** The dragged chip is drawn this far above the finger, so the finger doesn't cover it. */
 const CHIP_LIFT = 52;
-/** Touch area of the resize dots on the new event's edges. */
-const DOT_HIT = 32;
+/** From this card width the dial and the day's list sit side by side (tablets, landscape). */
+const WIDE = 640;
+const MAX_DIAL = 420;
 
-/** One thing drawn on the timeline: a planned task, or a calendar event's part on this day. */
-type Item =
-  | { kind: 'task'; id: string; block: Block; start: number; end: number }
-  | {
-      kind: 'event';
-      id: string;
-      event: CalendarEvent;
-      start: number;
-      end: number;
-    };
-
-const toMinutes = (time: string | null, fallback: number) => {
-  if (!time) return fallback;
-  const [h, m] = time.split(':').map(Number);
-  return h * 60 + m;
-};
 
 /** "HH:MM" for the event sheet; 1440 is written as the last minute of the day. */
 const toTime = (minutes: number) => {
   const m = Math.min(23 * 60 + 59, Math.max(0, minutes));
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 };
-
-/** The timed events on `day`; one that runs over midnight shows its part on this day. */
-function eventItems(events: CalendarEvent[], day: string): Item[] {
-  return eventsOn(events, day)
-    .filter((e) => !e.allDay)
-    .map((event) => {
-      const start = event.start === day ? toMinutes(event.startTime, 0) : 0;
-      const end = event.end === day ? toMinutes(event.endTime, 1440) : 1440;
-      return {
-        kind: 'event' as const,
-        id: event.id,
-        event,
-        start,
-        end: Math.max(end, start + STEP),
-      };
-    });
-}
-
-/**
- * Lays overlapping items side by side: each gets a lane, and every item in a
- * cluster of overlapping ones shares the cluster's lane count.
- */
-function layout(items: Item[]): { item: Item; lane: number; lanes: number }[] {
-  const sorted = [...items].sort((a, b) => a.start - b.start || b.end - a.end);
-  const out: { item: Item; lane: number; lanes: number }[] = [];
-  let cluster: { item: Item; lane: number; lanes: number }[] = [];
-  let laneEnds: number[] = [];
-  let clusterEnd = -1;
-  const close = () => {
-    cluster.forEach((c) => (c.lanes = laneEnds.length));
-    out.push(...cluster);
-    cluster = [];
-    laneEnds = [];
-  };
-  for (const item of sorted) {
-    if (item.start >= clusterEnd) close();
-    let lane = laneEnds.findIndex((end) => end <= item.start);
-    if (lane < 0) lane = laneEnds.length;
-    laneEnds[lane] = item.end;
-    clusterEnd = Math.max(clusterEnd, item.end);
-    cluster.push({ item, lane, lanes: 0 });
-  }
-  close();
-  return out;
-}
 
 function useNowMinutes(active: boolean): number {
   const read = () => {
@@ -120,28 +49,23 @@ function useNowMinutes(active: boolean): number {
   const [now, setNow] = useState(read);
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(() => setNow(read()), 60_000);
+    const timer = setInterval(() => setNow(read()), 30_000);
     return () => clearInterval(timer);
   }, [active]);
   return now;
 }
 
 type Editing = { blockId: string | null; start: number };
-/**
- * The new event drawn by holding the timeline, in minutes. `drawing` while the
- * fingers are down; `adjusting` after they lift, with dots to resize it and a tick
- * to accept it; `naming` while the sheet asks for its name and category.
- */
-type Ghost = { start: number; end: number; mode: 'drawing' | 'adjusting' | 'naming' };
-type Edge = 'top' | 'bottom' | 'move';
+/** The new event while it is held on the dial (`drawing`) and while the sheet names it (`naming`). */
+type Ghost = { start: number; end: number; mode: 'drawing' | 'naming' };
 
 /**
- * The day split into hours, below the day's list. Tap a task (or an empty hour)
- * to plan when it happens: from–to, or just roughly when; or hold a task's chip and
- * drop it on an hour. Planned tasks also put the checklist above in their time
- * order. Holding the timeline draws a new event where the finger is (two fingers:
- * as tall as the gap between them); it can then be resized by its dots and is
- * named after the tick. The day's calendar events show here too.
+ * Napirend: the whole day on one 24-hour dial, with the day's list beside it.
+ * Today the middle counts down to what comes next. Hold the ring to drop a new
+ * event and slide it round to its start; let go to name it and set how long it is.
+ * Tap an arc (or a row) to change it; tap an empty part of the ring to plan a task
+ * there, or hold a task's chip and drop it on the dial. Events can be muted: they
+ * fade and the countdown skips them.
  */
 export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: string; isToday: boolean }) {
   const blocks = dayPage(notes, day)?.blocks ?? [];
@@ -151,195 +75,63 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
   const [editing, setEditing] = useState<Editing | null>(null);
   const [ghost, setGhost] = useState<Ghost | null>(null);
   const [eventDraft, setEventDraft] = useState<EventDraft | null>(null);
+  const [width, setWidth] = useState(0);
   const now = useNowMinutes(isToday);
   const allEvents = useEvents();
   const allDayEvents = eventsOn(allEvents, day).filter((e) => e.allDay);
-  const items: Item[] = [
-    ...timed.map((block) => ({
-      kind: 'task' as const,
-      id: block.id,
-      block,
-      start: block.start ?? 0,
-      end: endOf(block),
-    })),
-    ...eventItems(allEvents, day),
-  ];
+  const items = dayItems(notes, allEvents, day);
+  const arcs = toArcs(items);
 
-  const earliest = Math.min(...items.map((i) => i.start), isToday ? now : 1440);
-  const latest = Math.max(...items.map((i) => i.end), isToday ? now : 0);
-  const firstHour = Math.min(DEFAULT_FIRST_HOUR, Math.floor(earliest / 60));
-  const lastHour = Math.min(24, Math.max(DEFAULT_LAST_HOUR, Math.ceil(latest / 60)));
-  const hours = Array.from({ length: lastHour - firstHour }, (_, i) => firstHour + i);
-  const y = (minutes: number) => ((minutes - firstHour * 60) / 60) * HOUR;
+  const wide = width >= WIDE;
+  const dialSize = Math.max(220, Math.min(MAX_DIAL, wide ? width * 0.52 : width));
+
+  const openItem = (item: Item) => {
+    if (item.kind === 'event') setEventDraft({ event: item.event });
+    else setEditing({ blockId: item.block.id, start: item.start });
+  };
 
   const closeEventSheet = () => {
     setEventDraft(null);
     setGhost(null);
   };
 
-  // Where the fingers are, from React Native's own touch events (screen y). The hold
-  // gesture has no touch callbacks of its own: those crashed the app on Android while
-  // scrolling. The grid's screen y is measured when a finger lands.
-  const cardRef = useRef<ComponentRef<typeof View>>(null);
-  const gridRef = useRef<ComponentRef<typeof View>>(null);
-  const gridTop = useRef<number | null>(null);
-  const fingers = useRef<number[]>([]);
-  const held = useRef<{ start: number; end: number; twoFingers: boolean } | null>(null);
-  const readFingers = (e: GestureResponderEvent) => {
-    fingers.current = Array.from(e.nativeEvent.touches ?? [], (t) => t.pageY);
+  // Holding the ring: a one-hour event follows the finger round the dial.
+  const placeGhost = (minute: number) => {
+    const start = Math.min(1440 - STEP, minute);
+    return { start, end: Math.min(1440, start + NEW_LENGTH) };
   };
-
-  const clampGhost = (start: number, end: number) => {
-    const lo = firstHour * 60;
-    const hi = lastHour * 60;
-    const s = Math.max(lo, Math.min(hi - STEP, start));
-    return { start: s, end: Math.max(s + STEP, Math.min(hi, end)) };
-  };
-
-  const firstMinute = useSharedValue(firstHour * 60);
-  useEffect(() => {
-    firstMinute.set(firstHour * 60);
-  }, [firstHour, firstMinute]);
-  const lastSent = useSharedValue(-1);
-  // Two fingers: the pinch reports how far apart they are, relative to the hold's start.
-  const twoFingerHold = useSharedValue(false);
-  const baseSpan = useSharedValue(0);
-  const pinchScale = useSharedValue(1);
-  const scaleAtStart = useSharedValue(1);
-  const lastSpan = useSharedValue('');
-
-  /** The hold began: one finger puts a 1-hour event where it is, two fingers span from one to the other. */
-  const startHold = (minute: number) => {
-    const top = gridTop.current;
-    const ys = fingers.current;
-    const twoFingers = ys.length >= 2 && top !== null;
-    let next: { start: number; end: number };
-    if (twoFingers) {
-      const minuteAt = (pageY: number) => firstHour * 60 + ((pageY - top) / HOUR) * 60;
-      const snap = (m: number) => Math.round(m / STEP) * STEP;
-      next = clampGhost(snap(minuteAt(Math.min(...ys))), snap(minuteAt(Math.max(...ys))));
-      baseSpan.set(Math.max(...ys) - Math.min(...ys));
-      scaleAtStart.set(pinchScale.get() || 1);
-      lastSpan.set('');
-    } else {
-      next = clampGhost(minute, minute + NEW_LENGTH);
-    }
-    twoFingerHold.set(twoFingers);
-    held.current = { ...next, twoFingers };
-    setGhost({ ...next, mode: 'drawing' });
+  const drawStart = (minute: number) => {
+    setGhost({ ...placeGhost(minute), mode: 'drawing' });
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
   };
-  /** One finger moved while holding: the event follows it. */
-  const moveHold = (minute: number) => {
-    const current = held.current;
-    if (!current || current.twoFingers) return;
-    const next = clampGhost(minute, minute + (current.end - current.start));
-    if (next.start === current.start) return;
-    held.current = { ...current, ...next };
-    setGhost({ ...next, mode: 'drawing' });
+  const drawMove = (minute: number) => {
+    setGhost({ ...placeGhost(minute), mode: 'drawing' });
     Haptics.selectionAsync();
   };
-  /** Two fingers moved apart or together: the event is as tall as the gap between them. */
-  const spanHold = (start: number, end: number) => {
-    const current = held.current;
-    if (!current || !current.twoFingers) return;
-    const next = clampGhost(start, end);
-    if (next.start === current.start && next.end === current.end) return;
-    held.current = { ...current, ...next };
-    setGhost({ ...next, mode: 'drawing' });
-    Haptics.selectionAsync();
-  };
-  /** The fingers lifted: the event waits, resizable, for the tick. */
-  const endHold = () => {
-    const current = held.current;
-    held.current = null;
-    twoFingerHold.set(false);
-    if (!current) return;
-    setGhost({ start: current.start, end: current.end, mode: 'adjusting' });
-  };
-
-  const hold = usePanGesture({
-    activateAfterLongPress: HOLD_MS,
-    onActivate: (e) => {
-      'worklet';
-      const minute = Math.floor((firstMinute.get() + (e.y / HOUR) * 60) / STEP) * STEP;
-      lastSent.set(minute);
-      scheduleOnRN(startHold, minute);
-    },
-    onUpdate: (e) => {
-      'worklet';
-      const minute = Math.floor((firstMinute.get() + (e.y / HOUR) * 60) / STEP) * STEP;
-      if (minute === lastSent.get()) return;
-      lastSent.set(minute);
-      scheduleOnRN(moveHold, minute);
-    },
-    onDeactivate: () => {
-      'worklet';
-      scheduleOnRN(endHold);
-    },
-    onFinalize: () => {
-      'worklet';
-      lastSent.set(-1);
-    },
-  });
-
-  const pinch = usePinchGesture({
-    onBegin: () => {
-      'worklet';
-      pinchScale.set(1);
-    },
-    onUpdate: (e) => {
-      'worklet';
-      pinchScale.set(e.scale);
-      if (!twoFingerHold.get()) return;
-      const span = (baseSpan.get() * e.scale) / scaleAtStart.get();
-      const toMinute = (py: number) => Math.round((firstMinute.get() + (py / HOUR) * 60) / STEP) * STEP;
-      const start = toMinute(e.focalY - span / 2);
-      const end = toMinute(e.focalY + span / 2);
-      const key = `${start}-${end}`;
-      if (key === lastSpan.get()) return;
-      lastSpan.set(key);
-      scheduleOnRN(spanHold, start, end);
-    },
-  });
-
-  const holdOrPinch = useSimultaneousGestures(hold, pinch);
-
-  // Resizing (or moving) the waiting event: the change is counted from where it was when the drag began.
-  const resizeFrom = useRef<Ghost | null>(null);
   const ghostNow = useRef<Ghost | null>(null);
   useEffect(() => {
     ghostNow.current = ghost;
   }, [ghost]);
-  const beginResize = () => {
-    resizeFrom.current = ghostNow.current;
-  };
-  const resize = (edge: Edge, delta: number) => {
-    const from = resizeFrom.current;
-    if (!from) return;
-    const lo = firstHour * 60;
-    const hi = lastHour * 60;
-    let next: { start: number; end: number };
-    if (edge === 'top') next = { start: clamp(from.start + delta, lo, from.end - STEP), end: from.end };
-    else if (edge === 'bottom') next = { start: from.start, end: clamp(from.end + delta, from.start + STEP, hi) };
-    else {
-      const length = from.end - from.start;
-      const start = clamp(from.start + delta, lo, hi - length);
-      next = { start, end: start + length };
-    }
-    setGhost({ ...next, mode: 'adjusting' });
-    Haptics.selectionAsync();
-  };
-  const acceptGhost = () => {
-    if (!ghost) return;
-    setGhost({ ...ghost, mode: 'naming' });
-    setEventDraft({
-      range: { start: day, end: day },
-      times: { start: toTime(ghost.start), end: toTime(ghost.end) },
-    });
+  const drawEnd = () => {
+    const current = ghostNow.current;
+    if (!current) return;
+    setGhost({ ...current, mode: 'naming' });
+    setEventDraft({ range: { start: day, end: day }, times: { start: toTime(current.start), end: toTime(current.end) } });
   };
 
-  // Dragging a task's chip onto an hour.
+  const press = ({ minute, arcId }: DialPress) => {
+    const item = arcId ? items.find((i) => i.id === arcId) : undefined;
+    if (item) {
+      openItem(item);
+      return;
+    }
+    if (tasks.length === 0) return;
+    setEditing({ blockId: null, start: Math.floor(minute / 30) * 30 });
+  };
+
+  // Dragging a task's chip onto the dial.
+  const dialRef = useRef<ComponentRef<typeof View>>(null);
+  const cardRef = useRef<ComponentRef<typeof View>>(null);
   const [dragged, setDragged] = useState<Block | null>(null);
   // The gesture's callbacks can be from an older render: the drag reads the chip from here.
   const draggedNow = useRef<Block | null>(null);
@@ -349,16 +141,17 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
     y: useSharedValue(0),
     hover: useSharedValue(-1),
     card: useSharedValue<CardSpot>({ x: 0, y: 0, ready: false }),
-    grid: useSharedValue<GridSpot>({ x: 0, y: 0, width: 0, height: 0, ready: false }),
-    firstMinute,
-    lastMinute: lastHour * 60,
+    dial: useSharedValue<DialSpot>({ cx: 0, cy: 0, r0: 0, r1: 0, ready: false }),
     begin: (blockId: string) => {
       const block = tasks.find((b) => b.id === blockId);
       if (!block) return;
       drag.card.set({ x: 0, y: 0, ready: false });
-      drag.grid.set({ x: 0, y: 0, width: 0, height: 0, ready: false });
+      drag.dial.set({ cx: 0, cy: 0, r0: 0, r1: 0, ready: false });
       cardRef.current?.measure((_x, _y, _w, _h, pageX, pageY) => drag.card.set({ x: pageX, y: pageY, ready: true }));
-      gridRef.current?.measure((_x, _y, width, height, pageX, pageY) => drag.grid.set({ x: pageX, y: pageY, width, height, ready: true }));
+      dialRef.current?.measure((_x, _y, w, _h, pageX, pageY) => {
+        const g = dialGeometry(w);
+        drag.dial.set({ cx: pageX + g.cx, cy: pageY + g.cy, r0: g.r0, r1: g.r1 + g.pad, ready: true });
+      });
       draggedNow.current = block;
       setDragged(block);
       setGhost(null);
@@ -401,27 +194,45 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
     setEditing(null);
   };
 
-  const dropped = dragged && dropAt !== null ? { start: dropAt, end: Math.min(1440, dropAt + NEW_LENGTH) } : null;
+  const dropping =
+    dragged && dropAt !== null
+      ? {
+          start: dropAt,
+          end: Math.min(1440, dropAt + (typeof dragged.end === 'number' && typeof dragged.start === 'number' ? dragged.end - dragged.start : NEW_LENGTH)),
+          color: colorOf(dragged.color) ?? Colors.blue,
+        }
+      : null;
+  const shownGhost = dropping ?? ghost;
+
+  const centerText = dropping ? (
+    <DialCenter label="kezdés" value={formatMinutes(dropping.start)} title={dragged?.text ?? ''} />
+  ) : ghost ? (
+    <DialCenter label="kezdés" value={formatMinutes(ghost.start)} title="Új esemény" />
+  ) : isToday ? (
+    <NextUp items={items} now={now} />
+  ) : (
+    <DayName day={day} count={items.length} />
+  );
 
   return (
-    <View ref={cardRef} collapsable={false} style={styles.card}>
+    <View
+      ref={cardRef}
+      collapsable={false}
+      style={styles.card}
+      onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width - styles.card.padding * 2)}>
       <View style={styles.titleRow}>
         <AppText variant="heading">Napirend</AppText>
-        {timed.length > 0 && (
+        {items.length > 0 && (
           <AppText variant="small" color="inkMuted">
-            {timed.length} beosztva
+            {items.length} a napban
           </AppText>
         )}
       </View>
 
-      {tasks.length === 0 ? (
-        <AppText variant="small" color="inkMuted">
-          Tartsd lenyomva az idővonalat egy új eseményhez. Két ujjal a hosszát is megadhatod.
-        </AppText>
-      ) : unplanned.length > 0 ? (
+      {unplanned.length > 0 && (
         <View style={styles.pending}>
           <AppText variant="small" color="inkMuted">
-            Húzz egy feladatot az idővonalra, vagy koppints rá, és add meg, mikor csinálod:
+            Húzz egy feladatot a körre, vagy koppints rá, és add meg, mikor csinálod:
           </AppText>
           <View style={styles.chips}>
             {unplanned.map((b) => (
@@ -430,17 +241,12 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
                 block={b}
                 drag={drag}
                 hidden={dragged?.id === b.id}
-                onPress={() =>
-                  setEditing({
-                    blockId: b.id,
-                    start: defaultStart(timed, isToday ? now : null),
-                  })
-                }
+                onPress={() => setEditing({ blockId: b.id, start: defaultStart(timed, isToday ? now : null) })}
               />
             ))}
           </View>
         </View>
-      ) : null}
+      )}
 
       {allDayEvents.length > 0 && (
         <View style={styles.chips}>
@@ -452,178 +258,42 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
               onPress={() => setEventDraft({ event })}
               style={({ pressed }) => [styles.chip, { backgroundColor: colorOf(event.color) ?? Colors.blue }, pressed && styles.pressed]}>
               <AppText variant="small" color="onAccent" numberOfLines={1} style={styles.chipText}>
-                {event.title || 'Esemény'}
+                {event.title || 'Esemény'} · egész nap
               </AppText>
             </Pressable>
           ))}
         </View>
       )}
 
-      <GestureDetector gesture={holdOrPinch}>
-        <Animated.View
-          ref={gridRef}
-          collapsable={false}
-          onTouchStart={(e) => {
-            readFingers(e);
-            gridRef.current?.measure((_x, _y, _w, _h, _pageX, pageY) => {
-              gridTop.current = pageY;
-            });
-          }}
-          onTouchMove={readFingers}
-          onTouchEnd={readFingers}
-          style={[styles.grid, { height: hours.length * HOUR }]}>
-          {hours.map((hour) => (
-            <Pressable
-              key={hour}
-              accessibilityRole="button"
-              accessibilityLabel={`${hour}:00 beosztása`}
-              disabled={tasks.length === 0 && ghost?.mode !== 'adjusting'}
-              onPress={(e) => {
-                // A tap beside the waiting new event lets it go.
-                if (ghost?.mode === 'adjusting') {
-                  setGhost(null);
-                  return;
-                }
-                const offset = Math.floor((e.nativeEvent.locationY / HOUR) * 2) * 30;
-                setEditing({
-                  blockId: null,
-                  start: hour * 60 + Math.max(0, Math.min(30, offset)),
-                });
-              }}
-              style={({ pressed }) => [styles.hourRow, { top: (hour - firstHour) * HOUR }, pressed && styles.hourPressed]}>
-              <AppText variant="small" color="inkMuted" style={styles.hourLabel}>
-                {`${hour}:00`}
+      {width > 0 && (
+        <View style={[styles.body, wide && styles.bodyWide]}>
+          <View style={styles.dialWrap}>
+            <DayDial
+              size={dialSize}
+              arcs={arcs}
+              ghost={shownGhost}
+              now={isToday ? now : null}
+              center={centerText}
+              viewRef={dialRef}
+              onPress={press}
+              onDrawStart={drawStart}
+              onDrawMove={drawMove}
+              onDrawEnd={drawEnd}
+            />
+          </View>
+          <View style={[styles.agenda, wide && styles.agendaWide]}>
+            {items.length === 0 ? (
+              <AppText variant="small" color="inkMuted" style={styles.hint}>
+                Tartsd lenyomva a kört egy új eseményhez, és húzd körbe a kezdéséig. Elengedve megadhatod a nevét és a hosszát.
               </AppText>
-              <View style={styles.hourLine} />
-            </Pressable>
-          ))}
-
-          <View pointerEvents="box-none" style={styles.lane}>
-            {layout(items).map(({ item, lane, lanes }) => {
-              const position = {
-                left: `${(lane / lanes) * 100}%` as const,
-                width: `${100 / lanes}%` as const,
-              };
-              if (item.kind === 'event') {
-                const { event } = item;
-                const top = y(item.start);
-                const height = Math.max(MIN_HEIGHT, y(item.end) - top - 2);
-                const tint = colorOf(event.color) ?? Colors.blue;
-                const range = `${formatMinutes(item.start)}–${item.end >= 1440 ? '24:00' : formatMinutes(item.end)}`;
-                return (
-                  <Pressable
-                    key={item.id}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${event.title || 'Esemény'}, ${range}`}
-                    onPress={() => setEventDraft({ event })}
-                    style={({ pressed }) => [
-                      styles.event,
-                      {
-                        top,
-                        height,
-                        ...position,
-                        backgroundColor: tint,
-                        borderColor: tint,
-                      },
-                      pressed && styles.pressed,
-                    ]}>
-                    <AppText variant="small" color="onAccent" numberOfLines={height > 44 ? 2 : 1} style={styles.eventTitle}>
-                      {event.title || 'Esemény'}
-                    </AppText>
-                    {(height > 40 || lanes === 1) && (
-                      <AppText variant="small" color="onAccent" numberOfLines={1} style={styles.eventTime}>
-                        {range}
-                      </AppText>
-                    )}
-                  </Pressable>
-                );
-              }
-              const { block } = item;
-              const start = item.start;
-              const rough = typeof block.end !== 'number';
-              const top = y(start);
-              const height = rough ? ROUGH_HEIGHT : Math.max(MIN_HEIGHT, y(block.end ?? start) - top - 2);
-              const tint = colorOf(block.color) ?? Colors.blue;
-              return (
-                <Pressable
-                  key={block.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${block.text}, ${formatTimeRange(block)}${block.remind ? ', emlékeztetővel' : ''}`}
-                  onPress={() => setEditing({ blockId: block.id, start })}
-                  style={({ pressed }) => [
-                    styles.event,
-                    {
-                      top,
-                      height,
-                      ...position,
-                      backgroundColor: rough ? Colors.surfaceHigh : tint,
-                      borderColor: tint,
-                    },
-                    rough && styles.eventRough,
-                    block.done && styles.eventDone,
-                    pressed && styles.pressed,
-                  ]}>
-                  <AppText
-                    variant="small"
-                    color={rough ? 'ink' : 'onAccent'}
-                    numberOfLines={height > 44 ? 2 : 1}
-                    style={[styles.eventTitle, block.done && styles.doneText]}>
-                    {block.text}
-                  </AppText>
-                  {(height > 40 || lanes === 1) && (
-                    <AppText variant="small" color={rough ? 'inkMuted' : 'onAccent'} numberOfLines={1} style={styles.eventTime}>
-                      {formatTimeRange(block)}
-                      {block.remind ? ' · értesít' : ''}
-                    </AppText>
-                  )}
-                </Pressable>
-              );
-            })}
-
-            {dropped && dragged && (
-              <View
-                pointerEvents="none"
-                style={[
-                  styles.event,
-                  styles.ghost,
-                  {
-                    top: y(dropped.start),
-                    height: Math.max(MIN_HEIGHT, y(dropped.end) - y(dropped.start) - 2),
-                    left: 0,
-                    width: '100%',
-                    borderColor: colorOf(dragged.color) ?? Colors.blue,
-                  },
-                ]}>
-                <AppText variant="small" numberOfLines={1} style={styles.eventTitle}>
-                  {dragged.text}
-                </AppText>
-                <AppText variant="small" color="inkMuted" numberOfLines={1}>
-                  {`${formatMinutes(dropped.start)}–${dropped.end >= 1440 ? '24:00' : formatMinutes(dropped.end)}`}
-                </AppText>
-              </View>
-            )}
-
-            {ghost && (
-              <GhostEvent
-                ghost={ghost}
-                top={y(ghost.start)}
-                height={Math.max(MIN_HEIGHT, y(ghost.end) - y(ghost.start) - 2)}
-                onBeginResize={beginResize}
-                onResize={resize}
-                onAccept={acceptGhost}
-                onCancel={() => setGhost(null)}
-              />
+            ) : (
+              items.map((item) => (
+                <AgendaRow key={item.id} item={item} now={isToday ? now : null} onPress={() => openItem(item)} />
+              ))
             )}
           </View>
-
-          {isToday && now >= firstHour * 60 && now <= lastHour * 60 && (
-            <View pointerEvents="none" style={[styles.now, { top: y(now) - 1 }]}>
-              <View style={styles.nowDot} />
-              <View style={styles.nowLine} />
-            </View>
-          )}
-        </Animated.View>
-      </GestureDetector>
+        </View>
+      )}
 
       {dragged && (
         <Animated.View pointerEvents="none" style={[styles.chip, styles.floatingChip, floating]}>
@@ -644,6 +314,103 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
           onSave={save}
           onClose={() => setEditing(null)}
         />
+      )}
+    </View>
+  );
+}
+
+/** The middle of the dial: a small label, a big value, and a name under them. */
+function DialCenter({ label, value, title }: { label: string; value: string; title?: string }) {
+  return (
+    <>
+      <AppText variant="small" color="inkMuted" numberOfLines={1}>
+        {label}
+      </AppText>
+      <AppText variant="title" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={styles.centerValue}>
+        {value}
+      </AppText>
+      {title ? (
+        <AppText variant="bodyStrong" numberOfLines={2} style={styles.centerTitle}>
+          {title}
+        </AppText>
+      ) : null}
+    </>
+  );
+}
+
+/** Today: what is on now and how long it still lasts, or how long until the next thing. */
+function NextUp({ items, now }: { items: Item[]; now: number }) {
+  const live = items.filter((i) => !quiet(i));
+  const current = live.filter((i) => i.start <= now && now < i.end).sort((a, b) => a.end - b.end)[0];
+  const next = live.filter((i) => i.start > now).sort((a, b) => a.start - b.start)[0];
+  if (current) return <DialCenter label="még tart" value={formatSpan(current.end - now)} title={titleOf(current)} />;
+  if (next) return <DialCenter label="kezdődik" value={formatSpan(next.start - now)} title={titleOf(next)} />;
+  return <DialCenter label={items.length > 0 ? 'mára ennyi volt' : 'most'} value={formatMinutes(now)} title={items.length > 0 ? undefined : 'Szabad a nap'} />;
+}
+
+/** Another day: how far away it is, its weekday, and its date. */
+function DayName({ day, count }: { day: string; count: number }) {
+  const date = parseDayKey(day);
+  const diff = Math.round((date.getTime() - startOfDay(new Date()).getTime()) / 86_400_000);
+  const label = diff === 1 ? 'holnap' : diff === -1 ? 'tegnap' : diff > 0 ? `${diff} nap múlva` : `${-diff} napja`;
+  const [weekday, monthDay] = formatLongDay(date).split(', ');
+  const title = count > 0 ? `${monthDay} · ${count} dolog` : monthDay;
+  return <DialCenter label={label} value={weekday.charAt(0).toUpperCase() + weekday.slice(1)} title={title} />;
+}
+
+/** One line of the day's list: start, colour, name, from–to, and a mute switch on events. */
+function AgendaRow({ item, now, onPress }: { item: Item; now: number | null; onPress(): void }) {
+  const tint = colorOfItem(item);
+  const faint = quiet(item);
+  const rough = item.kind === 'task' && typeof item.block.end !== 'number';
+  const live = now !== null && item.start <= now && now < item.end && !faint;
+  const past = now !== null && item.end <= now;
+  const detail = rough && item.kind === 'task' ? formatTimeRange(item.block) : `${rangeOf(item.start, item.end)} · ${formatSpan(item.end - item.start)}`;
+  return (
+    <View style={[styles.row, live && styles.rowLive]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${titleOf(item)}, ${detail}${faint && item.kind === 'event' ? ', némítva' : ''}`}
+        onPress={onPress}
+        style={({ pressed }) => [styles.rowMain, pressed && styles.pressed]}>
+        <AppText variant="bodyStrong" color={past || faint ? 'inkMuted' : 'ink'} style={styles.rowTime}>
+          {formatMinutes(item.start)}
+        </AppText>
+        <View style={[styles.rowBar, { backgroundColor: tint }, (faint || rough) && styles.rowBarFaint]} />
+        <View style={styles.flex}>
+          <AppText
+            variant="bodyStrong"
+            numberOfLines={1}
+            color={faint ? 'inkMuted' : 'ink'}
+            style={item.kind === 'task' && item.block.done && styles.doneText}>
+            {titleOf(item)}
+          </AppText>
+          <AppText variant="small" color="inkMuted" numberOfLines={1}>
+            {live ? `most · ${detail}` : detail}
+            {item.kind === 'task' && item.block.remind ? ' · értesít' : ''}
+          </AppText>
+        </View>
+      </Pressable>
+      {item.kind === 'event' && (
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityLabel="Némítás"
+          accessibilityState={{ checked: item.event.muted === true }}
+          hitSlop={6}
+          onPress={() => {
+            EventsStore.update(item.event.id, { muted: !item.event.muted });
+            Haptics.selectionAsync();
+          }}
+          style={({ pressed }) => [styles.mute, item.event.muted && styles.muteOn, pressed && styles.pressed]}>
+          <Svg width={18} height={18} viewBox="0 0 18 18">
+            <Path d="M3 7 H6 L10 3.5 V14.5 L6 11 H3 Z" fill={item.event.muted ? Colors.ink : Colors.inkMuted} />
+            {item.event.muted ? (
+              <Path d="M12.5 7 L16 10.5 M16 7 L12.5 10.5" stroke={Colors.ink} strokeWidth={1.8} strokeLinecap="round" />
+            ) : (
+              <Path d="M12.5 6.5 Q14.5 9 12.5 11.5" stroke={Colors.inkMuted} strokeWidth={1.8} strokeLinecap="round" fill="none" />
+            )}
+          </Svg>
+        </Pressable>
       )}
     </View>
   );
@@ -681,27 +448,27 @@ function setRemind(day: string, blockId: string, remind: boolean) {
   NotesStore.setDayBlocks(day, current.map((b) => (b.id === blockId ? { ...b, remind } : b)));
 }
 
-type CardSpot = { x: number; y: number; ready: boolean };
-type GridSpot = { x: number; y: number; width: number; height: number; ready: boolean };
 
-/** A task chip's drag onto the timeline: finger position (screen), and where the card and grid are. */
+type CardSpot = { x: number; y: number; ready: boolean };
+/** The dial on screen: its centre and the ring's inner and outer radius. */
+type DialSpot = { cx: number; cy: number; r0: number; r1: number; ready: boolean };
+
+/** A task chip's drag onto the dial: finger position (screen), and where the card and dial are. */
 type ChipDrag = {
   x: SharedValue<number>;
   y: SharedValue<number>;
-  /** The minute under the finger on the timeline, -1 when it isn't over it. */
+  /** The minute under the chip on the dial, -1 when it isn't over the ring. */
   hover: SharedValue<number>;
   card: SharedValue<CardSpot>;
-  grid: SharedValue<GridSpot>;
-  firstMinute: SharedValue<number>;
-  lastMinute: number;
+  dial: SharedValue<DialSpot>;
   begin(blockId: string): void;
   hoverAt(minute: number): void;
   drop(minute: number): void;
 };
 
-/** An unplanned task: tap to plan it in the sheet, or hold and drag it onto an hour. */
+/** An unplanned task: tap to plan it in the sheet, or hold and drag it onto the dial. */
 function DraggableChip({ block, drag, hidden, onPress }: { block: Block; drag: ChipDrag; hidden: boolean; onPress(): void }) {
-  const { x, y, hover, grid, firstMinute, lastMinute, begin, hoverAt, drop } = drag;
+  const { x, y, hover, dial, begin, hoverAt, drop } = drag;
   const blockId = block.id;
   const pan = usePanGesture({
     activateAfterLongPress: CHIP_HOLD_MS,
@@ -716,13 +483,20 @@ function DraggableChip({ block, drag, hidden, onPress }: { block: Block; drag: C
       'worklet';
       x.set(e.absoluteX);
       y.set(e.absoluteY);
-      const g = grid.get();
+      const d = dial.get();
       let minute = -1;
-      // The chip's top edge (drawn above the finger) marks the start.
-      const at = e.absoluteY - CHIP_LIFT;
-      if (g.ready && e.absoluteX >= g.x && e.absoluteX <= g.x + g.width && at >= g.y - HOUR / 4 && at <= g.y + g.height) {
-        const m = Math.round((firstMinute.get() + ((at - g.y) / HOUR) * 60) / STEP) * STEP;
-        minute = Math.max(firstMinute.get(), Math.min(lastMinute - STEP, m));
+      // The chip (drawn above the finger) is what lands on the ring.
+      const px = e.absoluteX;
+      const py = e.absoluteY - CHIP_LIFT;
+      if (d.ready) {
+        const dx = px - d.cx;
+        const dy = py - d.cy;
+        const radius = Math.sqrt(dx * dx + dy * dy);
+        if (radius >= d.r0 * 0.6 && radius <= d.r1 + 12) {
+          const angle = Math.atan2(dx, -dy);
+          const raw = ((angle + Math.PI) / (Math.PI * 2)) * 1440;
+          minute = Math.min(1440 - STEP, (Math.round(raw / STEP) * STEP) % 1440);
+        }
       }
       if (minute === hover.get()) return;
       hover.set(minute);
@@ -741,7 +515,7 @@ function DraggableChip({ block, drag, hidden, onPress }: { block: Block; drag: C
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`${block.text} beosztása`}
-          accessibilityHint="Tartsd lenyomva, és húzd az idővonalra"
+          accessibilityHint="Tartsd lenyomva, és húzd a körre"
           onPress={onPress}
           // Holding is for dragging: it must not also open the sheet on release.
           onLongPress={() => {}}
@@ -753,109 +527,6 @@ function DraggableChip({ block, drag, hidden, onPress }: { block: Block; drag: C
           </AppText>
         </Pressable>
       </View>
-    </GestureDetector>
-  );
-}
-
-/**
- * The new event while it's drawn and after: once the fingers lift it gets a dot on
- * its top and bottom edge to resize it (drag the middle to move it), and a tick
- * that accepts the time and length and asks for the name and category.
- */
-function GhostEvent({
-  ghost,
-  top,
-  height,
-  onBeginResize,
-  onResize,
-  onAccept,
-  onCancel,
-}: {
-  ghost: Ghost;
-  top: number;
-  height: number;
-  onBeginResize(): void;
-  onResize(edge: Edge, delta: number): void;
-  onAccept(): void;
-  onCancel(): void;
-}) {
-  const adjusting = ghost.mode === 'adjusting';
-  const range = `${formatMinutes(ghost.start)}–${ghost.end >= 1440 ? '24:00' : formatMinutes(ghost.end)}`;
-  const body = (
-    <View style={[styles.event, styles.ghost, adjusting && styles.ghostAdjusting, styles.ghostBody, { top, height }]}>
-      <AppText variant="small" numberOfLines={1} style={styles.eventTitle}>
-        Új esemény
-      </AppText>
-      {height > 34 && (
-        <AppText variant="small" color="inkMuted" numberOfLines={1}>
-          {range}
-        </AppText>
-      )}
-    </View>
-  );
-  if (!adjusting) return <View pointerEvents="none" style={StyleSheet.absoluteFill}>{body}</View>;
-  return (
-    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      <DragHandle edge="move" onBegin={onBeginResize} onDelta={onResize}>
-        {body}
-      </DragHandle>
-      <DragHandle edge="top" onBegin={onBeginResize} onDelta={onResize}>
-        <View accessibilityLabel="Kezdés húzása" style={[styles.dotHit, { top: top + 1 - DOT_HIT / 2 }]}>
-          <View style={styles.dot} />
-        </View>
-      </DragHandle>
-      <DragHandle edge="bottom" onBegin={onBeginResize} onDelta={onResize}>
-        <View accessibilityLabel="Vége húzása" style={[styles.dotHit, { top: top + 1 + height - DOT_HIT / 2 }]}>
-          <View style={styles.dot} />
-        </View>
-      </DragHandle>
-      <View style={[styles.ghostActions, { top: top + height + 10 }]}>
-        {height <= 34 && (
-          <AppText variant="small" color="inkMuted" style={styles.ghostRange}>
-            {range}
-          </AppText>
-        )}
-        <Pressable accessibilityRole="button" accessibilityLabel="Elvetés" hitSlop={6} onPress={onCancel} style={({ pressed }) => [styles.roundButton, pressed && styles.pressed]}>
-          <Svg width={14} height={14} viewBox="0 0 14 14">
-            <Path d="M3 3 L11 11 M11 3 L3 11" stroke={Colors.ink} strokeWidth={2} strokeLinecap="round" />
-          </Svg>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Rendben, ${range}`}
-          hitSlop={6}
-          onPress={onAccept}
-          style={({ pressed }) => [styles.roundButton, styles.tickButton, pressed && styles.pressed]}>
-          <Svg width={18} height={18} viewBox="0 0 18 18">
-            <Path d="M3.5 9.5 L7.5 13.5 L14.5 5" stroke={Colors.onAccent} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" fill="none" />
-          </Svg>
-        </Pressable>
-      </View>
-    </View>
-  );
-}
-
-/** Drags one edge of the waiting event (or all of it), in whole 15-minute steps. */
-function DragHandle({ edge, onBegin, onDelta, children }: { edge: Edge; onBegin(): void; onDelta(edge: Edge, delta: number): void; children: ReactNode }) {
-  const last = useSharedValue(0);
-  const pan = usePanGesture({
-    minDistance: 1,
-    onActivate: () => {
-      'worklet';
-      last.set(0);
-      scheduleOnRN(onBegin);
-    },
-    onUpdate: (e) => {
-      'worklet';
-      const delta = Math.round(((e.translationY / HOUR) * 60) / STEP) * STEP;
-      if (delta === last.get()) return;
-      last.set(delta);
-      scheduleOnRN(onDelta, edge, delta);
-    },
-  });
-  return (
-    <GestureDetector gesture={pan} touchAction="none">
-      {children}
     </GestureDetector>
   );
 }
@@ -1045,7 +716,6 @@ function DurationChip({ label, active, onPress }: { label: string; active: boole
   );
 }
 
-const LABEL_WIDTH = 46;
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
@@ -1053,13 +723,13 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surface,
     borderRadius: Radius.card,
     padding: Spacing.md,
-    paddingLeft: Spacing.lg,
     gap: Spacing.md,
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'baseline',
     justifyContent: 'space-between',
+    paddingHorizontal: Spacing.xs,
   },
   pending: { gap: Spacing.sm },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
@@ -1090,100 +760,22 @@ const styles = StyleSheet.create({
   chipText: { flexShrink: 1 },
   doneText: { textDecorationLine: 'line-through', opacity: 0.7 },
   pressed: { opacity: 0.75 },
-  grid: { position: 'relative', marginTop: Spacing.xs },
-  hourRow: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    height: HOUR,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  hourPressed: { backgroundColor: Colors.blueMist },
-  hourLabel: { width: LABEL_WIDTH, marginTop: -9 },
-  hourLine: { flex: 1, height: 1, backgroundColor: Colors.line },
-  lane: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    left: LABEL_WIDTH,
-    right: 0,
-  },
-  event: {
-    position: 'absolute',
-    borderRadius: 10,
-    borderWidth: 1.5,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    overflow: 'hidden',
-    marginTop: 1,
-  },
-  eventRough: { borderStyle: 'dashed' },
-  ghost: {
-    backgroundColor: Colors.surfaceHigh,
-    borderColor: Colors.ink,
-    shadowColor: '#000',
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 6,
-  },
-  ghostBody: { left: 0, width: '100%' },
-  ghostAdjusting: { borderColor: Colors.olive },
-  dotHit: {
-    position: 'absolute',
-    left: '50%',
-    marginLeft: -DOT_HIT / 2,
-    width: DOT_HIT,
-    height: DOT_HIT,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 2,
-  },
-  dot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: Colors.olive,
-    borderWidth: 2,
-    borderColor: Colors.surface,
-  },
-  ghostActions: {
-    position: 'absolute',
-    right: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    zIndex: 3,
-  },
-  ghostRange: { marginRight: Spacing.xs },
-  roundButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: Colors.surfaceHigh,
-  },
-  tickButton: { backgroundColor: Colors.olive },
-  eventDone: { opacity: 0.5 },
-  eventTitle: { fontWeight: '600' },
-  eventTime: { opacity: 0.8 },
-  now: {
-    position: 'absolute',
-    left: LABEL_WIDTH - 5,
-    right: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  nowDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: Colors.olive,
-  },
-  // The same green as the break segments on Időzítő.
-  nowLine: { flex: 1, height: 2, backgroundColor: Colors.olive },
+  body: { gap: Spacing.md },
+  bodyWide: { flexDirection: 'row', alignItems: 'flex-start', gap: Spacing.lg },
+  dialWrap: { alignItems: 'center' },
+  centerValue: { textAlign: 'center' },
+  centerTitle: { textAlign: 'center' },
+  agenda: { gap: 2 },
+  agendaWide: { flex: 1, paddingTop: Spacing.sm },
+  hint: { textAlign: 'center', paddingHorizontal: Spacing.md },
+  row: { flexDirection: 'row', alignItems: 'center', borderRadius: 14, paddingRight: Spacing.xs },
+  rowLive: { backgroundColor: Colors.blueMist },
+  rowMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, minHeight: 52, paddingHorizontal: Spacing.sm },
+  rowTime: { width: 48, fontVariant: ['tabular-nums'] },
+  rowBar: { width: 4, alignSelf: 'stretch', marginVertical: 8, borderRadius: 2 },
+  rowBarFaint: { opacity: 0.4 },
+  mute: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  muteOn: { backgroundColor: Colors.surfaceHigh },
   backdrop: {
     ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0, 0, 0, 0.55)',
