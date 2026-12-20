@@ -24,6 +24,8 @@ export type Block = {
   start?: number | null;
   /** When it should be done, in minutes from midnight; null for "around then" (only a start). */
   end?: number | null;
+  /** A notification at `start` on the task's day; only planned, open tasks ring. */
+  remind?: boolean;
   /** Set on an image line, which has no text of its own. */
   image?: NoteImage;
 };

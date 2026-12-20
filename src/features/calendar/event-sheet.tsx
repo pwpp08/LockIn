@@ -9,6 +9,7 @@ import { Colors, MaxContentWidth, Radius, Spacing, Type } from '@/constants/them
 import { PALETTE, colorKey, colorOf, useCategoryNames } from '@/features/notes/categories';
 import { newBlock } from '@/features/notes/model';
 import { NotesStore, getDayPage } from '@/features/notes/store';
+import { backIsDoneThen } from '@/lib/back-is-done';
 import { formatLongDay, parseDayKey } from '@/lib/dates';
 
 import { DayPickerSheet } from './day-picker';
@@ -32,7 +33,7 @@ type Kind = 'event' | 'task';
  */
 export function EventSheet({ draft, onClose }: { draft: EventDraft | null; onClose(): void }) {
   return (
-    <Modal visible={draft !== null} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+    <Modal visible={draft !== null} transparent animationType="fade" onRequestClose={backIsDoneThen(onClose)} statusBarTranslucent navigationBarTranslucent>
       {/* Remounts per draft, so each opening starts from that draft. */}
       {draft && <SheetBody key={draft.event ? draft.event.id : `${draft.range.start}-${draft.range.end}`} draft={draft} onClose={onClose} />}
     </Modal>

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import Animated, { FadeIn, ZoomIn } from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { AppText } from '@/components/app-text';
 import { Colors, Radius, Spacing } from '@/constants/theme';
@@ -21,7 +21,7 @@ export function UpdatePrompt() {
       {release && (
         <Animated.View entering={FadeIn.duration(150)} style={styles.backdrop}>
           <Pressable accessibilityRole="button" accessibilityLabel="Később" onPress={snoozeOffer} style={StyleSheet.absoluteFill} />
-          <Animated.View entering={ZoomIn.duration(180).springify().damping(18)} style={styles.card} accessibilityRole="alert">
+          <View style={styles.card} accessibilityRole="alert">
             <View style={styles.badge}>
               <AppText variant="small" color="onAccent">
                 Új verzió
@@ -54,7 +54,7 @@ export function UpdatePrompt() {
                 </AppText>
               </Pressable>
             </View>
-          </Animated.View>
+          </View>
         </Animated.View>
       )}
     </Modal>

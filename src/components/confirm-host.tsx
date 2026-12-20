@@ -1,5 +1,5 @@
 import { Keyboard, Modal, Pressable, StyleSheet, View } from 'react-native';
-import Animated, { FadeIn, ZoomIn } from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { AppText } from '@/components/app-text';
 import { Colors, Radius, Spacing } from '@/constants/theme';
@@ -15,9 +15,10 @@ export function ConfirmHost() {
   return (
     <Modal visible={request !== null} transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={closeConfirm}>
       {request && (
-        <Animated.View entering={FadeIn.duration(150)} style={styles.backdrop}>
+        <Animated.View entering={FadeIn.duration(160)} style={styles.backdrop}>
           <Pressable accessibilityRole="button" accessibilityLabel="Mégse" onPress={closeConfirm} style={StyleSheet.absoluteFill} />
-          <Animated.View entering={ZoomIn.duration(180).springify().damping(18)} style={styles.card} accessibilityRole="alert">
+          {/* The card fades in with the dimming, at its own size: no zoom or bounce. */}
+          <View style={styles.card} accessibilityRole="alert">
             <AppText variant="heading">{request.title}</AppText>
             <AppText color="inkMuted">{request.message}</AppText>
             <View style={styles.buttons}>
@@ -25,7 +26,7 @@ export function ConfirmHost() {
                 accessibilityRole="button"
                 onPress={closeConfirm}
                 style={({ pressed }) => [styles.button, styles.cancel, pressed && styles.pressed]}>
-                <AppText variant="bodyStrong">Mégse</AppText>
+                <AppText variant="bodyStrong">{request.noLabel ?? 'Mégse'}</AppText>
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -34,13 +35,13 @@ export function ConfirmHost() {
                   Keyboard.dismiss();
                   request.onYes();
                 }}
-                style={({ pressed }) => [styles.button, styles.yes, pressed && styles.pressed]}>
+                style={({ pressed }) => [styles.button, request.tone === 'accent' ? styles.accent : styles.yes, pressed && styles.pressed]}>
                 <AppText variant="bodyStrong" color="onAccent">
                   {request.yesLabel}
                 </AppText>
               </Pressable>
             </View>
-          </Animated.View>
+          </View>
         </Animated.View>
       )}
     </Modal>
@@ -67,5 +68,6 @@ const styles = StyleSheet.create({
   button: { flex: 1, height: 50, borderRadius: Radius.pill, alignItems: 'center', justifyContent: 'center' },
   cancel: { backgroundColor: Colors.surfaceHigh },
   yes: { backgroundColor: Colors.danger },
+  accent: { backgroundColor: Colors.blue },
   pressed: { opacity: 0.8 },
 });

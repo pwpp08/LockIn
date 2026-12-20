@@ -38,6 +38,13 @@
       ],
       "expo-sqlite",
       [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/android-icon-monochrome.png",
+          "color": "#8EA4BA"
+        }
+      ],
+      [
         "expo-image-picker",
         {
           "photosPermission": "A LockIn a jegyzeteidbe tesz képeket a galériádból.",
