@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/app-text';
@@ -10,22 +10,26 @@ import { SortableList } from '@/components/sortable-list';
 import { SwipeToDelete } from '@/components/swipe-to-delete';
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { noteProgress, notePreview, type Note } from '@/features/notes/model';
+import { NoteEditor } from '@/features/notes/note-editor';
 import { NotesStore, useNotes } from '@/features/notes/store';
+import { useLayout } from '@/lib/layout';
 import { confirmAction } from '@/lib/confirm';
 
 export default function NotesScreen() {
   // Day pages belong to the Ma screen; this list is the free-standing notes, in her own order.
   const notes = useNotes().filter((note) => note.day === null);
+  const { twoPane } = useLayout();
+  // Wide screens show the open note beside the list instead of on its own page.
+  const [picked, setPicked] = useState<{ id: string; isNew: boolean } | null>(null);
+  const openId = twoPane ? (notes.find((n) => n.id === picked?.id)?.id ?? notes[0]?.id ?? null) : null;
 
-  const create = () => {
-    const note = NotesStore.create();
-    router.push({
-      pathname: '/jegyzet/[id]',
-      params: { id: note.id, uj: '1' },
-    });
+  const open = (id: string, isNew = false) => {
+    if (twoPane) setPicked({ id, isNew });
+    else router.push({ pathname: '/jegyzet/[id]', params: isNew ? { id, uj: '1' } : { id } });
   };
+  const create = () => open(NotesStore.create().id, true);
 
-  return (
+  const list = (
     <Screen>
       <View style={styles.header}>
         <AppText variant="display" style={styles.flex}>
@@ -51,12 +55,34 @@ export default function NotesScreen() {
           onReorder={(next) => NotesStore.reorderFree(next.map((n) => n.id))}
           renderItem={(note, handle) => (
             <SwipeToDelete label="Jegyzet törlése" onDelete={() => askDelete(note)}>
-              <NoteCard note={note} handle={handle} />
+              <NoteCard note={note} handle={handle} selected={note.id === openId} onPress={() => open(note.id)} />
             </SwipeToDelete>
           )}
         />
       )}
     </Screen>
+  );
+
+  if (!twoPane) return list;
+  return (
+    <View style={styles.panes}>
+      <View style={styles.listPane}>{list}</View>
+      <View style={styles.editorPane}>
+        {openId ? (
+          <NoteEditor
+            key={openId}
+            id={openId}
+            focusTitle={picked?.id === openId && picked.isNew}
+            embedded
+            onClose={() => setPicked(null)}
+          />
+        ) : (
+          <View style={styles.noNote}>
+            <AppText color="inkMuted">Itt nyílik meg a jegyzet, amire bal oldalt koppintasz.</AppText>
+          </View>
+        )}
+      </View>
+    </View>
   );
 }
 
@@ -69,7 +95,7 @@ function askDelete(note: Note) {
   );
 }
 
-function NoteCard({ note, handle }: { note: Note; handle: ReactNode }) {
+function NoteCard({ note, handle, selected, onPress }: { note: Note; handle: ReactNode; selected: boolean; onPress(): void }) {
   const progress = noteProgress(note);
   const preview = notePreview(note);
   const allDone = progress.total > 0 && progress.done === progress.total;
@@ -79,8 +105,9 @@ function NoteCard({ note, handle }: { note: Note; handle: ReactNode }) {
     <View>
       <Pressable
         accessibilityRole="button"
-        onPress={() => router.push({ pathname: '/jegyzet/[id]', params: { id: note.id } })}
-        style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
+        accessibilityState={{ selected }}
+        onPress={onPress}
+        style={({ pressed }) => [styles.card, selected && styles.cardSelected, pressed && styles.pressed]}>
         <AppText variant="heading" numberOfLines={1}>
           {note.title.trim() || 'Névtelen jegyzet'}
         </AppText>
@@ -130,7 +157,12 @@ const styles = StyleSheet.create({
     paddingRight: Spacing.lg + 32,
     gap: Spacing.sm,
   },
+  cardSelected: { backgroundColor: Colors.surfaceHigh, borderWidth: 2, borderColor: Colors.blue, padding: Spacing.lg - 2 },
   pressed: { opacity: 0.8 },
+  panes: { flex: 1, flexDirection: 'row', backgroundColor: Colors.bg },
+  listPane: { width: 400, borderRightWidth: 1, borderRightColor: Colors.line },
+  editorPane: { flex: 1 },
+  noNote: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.xl },
   progressRow: {
     flexDirection: 'row',
     alignItems: 'center',

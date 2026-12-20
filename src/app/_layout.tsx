@@ -29,6 +29,7 @@ import { UpdatePrompt } from '@/features/update/update-prompt';
 import { autoCheck } from '@/features/update/updater';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { useBackIsDone } from '@/lib/back-is-done';
+import { useOrientationPolicy } from '@/lib/layout';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -42,6 +43,7 @@ export default function RootLayout() {
     Inter_700Bold,
   });
   const ready = fontsLoaded || fontError != null;
+  useOrientationPolicy();
 
   useEffect(() => {
     if (ready) SplashScreen.hideAsync();
