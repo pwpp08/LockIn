@@ -35,7 +35,7 @@ class BlockedActivity : Activity() {
     private val MUTED = Color.parseColor("#9E9B96")
     private val ON_ACCENT = Color.parseColor("#1E1D1B")
     private val BLUE = Color.parseColor("#8EA4BA")
-    private val PINK = Color.parseColor("#FF8FCF")
+    private val ACCENT = Color.parseColor("#F0A05A")
   }
 
   private var blockedPackage: String? = null
@@ -121,7 +121,7 @@ class BlockedActivity : Activity() {
   private fun startEmergency() {
     val minutes = BlockerStore.config(this).emergencyMinutes
     val body = column().apply { gravity = Gravity.CENTER_HORIZONTAL }
-    val number = text("$EMERGENCY_SECONDS", 120f, PINK, bold = true).apply { gravity = Gravity.CENTER }
+    val number = text("$EMERGENCY_SECONDS", 120f, ACCENT, bold = true).apply { gravity = Gravity.CENTER }
     body.addView(spacer(40))
     body.addView(number)
     body.addView(

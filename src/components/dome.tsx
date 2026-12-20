@@ -167,9 +167,9 @@ function Accessory({ kind }: { kind: DomeAccessory }) {
         <G>
           <Path d={CAP_BAND} fill={ink} />
           <Path d={CAP_BOARD} fill={ink} stroke={ink} strokeWidth={3} strokeLinejoin="round" />
-          <Circle cx={100} cy={-18} r={3} fill={Colors.pink} />
-          <Path d="M100 -18 Q128 -14 140 -6 L140 14" stroke={Colors.pink} strokeWidth={3} fill="none" strokeLinecap="round" />
-          <Rect x={135} y={12} width={10} height={14} rx={3} fill={Colors.pink} />
+          <Circle cx={100} cy={-18} r={3} fill={Colors.orange} />
+          <Path d="M100 -18 Q128 -14 140 -6 L140 14" stroke={Colors.orange} strokeWidth={3} fill="none" strokeLinecap="round" />
+          <Rect x={135} y={12} width={10} height={14} rx={3} fill={Colors.orange} />
         </G>
       );
     case 'glasses':
@@ -186,7 +186,7 @@ function Accessory({ kind }: { kind: DomeAccessory }) {
     case 'partyhat':
       return (
         <G>
-          <Path d="M76 8 L100 -38 L124 8 Z" fill={Colors.pink} stroke={ink} strokeWidth={3} strokeLinejoin="round" />
+          <Path d="M76 8 L100 -38 L124 8 Z" fill={Colors.orange} stroke={ink} strokeWidth={3} strokeLinejoin="round" />
           <Line x1={88} y1={-14} x2={112} y2={-14} stroke={Colors.white} strokeWidth={4} />
           <Circle cx={100} cy={-40} r={7} fill={Colors.olive} stroke={ink} strokeWidth={3} />
         </G>
@@ -270,7 +270,7 @@ function Accessory({ kind }: { kind: DomeAccessory }) {
       return (
         <G stroke={ink} strokeWidth={3}>
           <Path d="M92 88 V80 A8 8 0 0 1 108 80 V88" fill="none" strokeLinecap="round" />
-          <Rect x={86} y={88} width={28} height={22} rx={5} fill={Colors.pink} />
+          <Rect x={86} y={88} width={28} height={22} rx={5} fill={Colors.orange} />
           <Circle cx={100} cy={98} r={2.5} fill={ink} strokeWidth={0} />
         </G>
       );
