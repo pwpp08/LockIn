@@ -28,6 +28,10 @@ create trigger kv_docs_touch before insert or update on public.kv_docs
 
 alter table public.kv_docs enable row level security;
 
+-- New Supabase projects no longer grant table access by default; signed-in users need it
+-- (row-level security below still limits them to their own rows).
+grant select, insert, update, delete on public.kv_docs to authenticated;
+
 drop policy if exists "own docs" on public.kv_docs;
 create policy "own docs" on public.kv_docs for all to authenticated
   using ((select auth.uid()) = user_id)
