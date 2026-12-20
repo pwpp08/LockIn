@@ -56,18 +56,43 @@ export function minuteAt(g: Pick<DialGeometry, 'cx' | 'cy'>, x: number, y: numbe
 
 export const snapMinute = (minute: number) => (Math.round(minute / DIAL_STEP) * DIAL_STEP) % 1440;
 
-/** A ring segment from `start` to `end` minutes, between radii r0 and r1. */
-function arcPath(cx: number, cy: number, r0: number, r1: number, start: number, end: number): string {
+/**
+ * A ring segment from `start` to `end` minutes, between radii r0 and r1, with its
+ * four corners rounded by `corner` (shrunk to fit thin or short segments).
+ */
+function arcPath(cx: number, cy: number, r0: number, r1: number, start: number, end: number, corner = 0): string {
   const span = Math.min(1439.5, Math.max(1, end - start));
   const a0 = angleOf(start);
   const a1 = angleOf(start + span);
-  const large = span > 720 ? 1 : 0;
-  const [x0, y0] = point(cx, cy, r1, a0);
-  const [x1, y1] = point(cx, cy, r1, a1);
-  const [x2, y2] = point(cx, cy, r0, a1);
-  const [x3, y3] = point(cx, cy, r0, a0);
   const f = (n: number) => n.toFixed(2);
-  return `M${f(x0)} ${f(y0)} A${f(r1)} ${f(r1)} 0 ${large} 1 ${f(x1)} ${f(y1)} L${f(x2)} ${f(y2)} A${f(r0)} ${f(r0)} 0 ${large} 0 ${f(x3)} ${f(y3)} Z`;
+  const c = Math.max(0, Math.min(corner, (r1 - r0) / 2 - 0.5, ((a1 - a0) * r0) / 2 - 0.5));
+  if (c < 0.5) {
+    const large = span > 720 ? 1 : 0;
+    const [x0, y0] = point(cx, cy, r1, a0);
+    const [x1, y1] = point(cx, cy, r1, a1);
+    const [x2, y2] = point(cx, cy, r0, a1);
+    const [x3, y3] = point(cx, cy, r0, a0);
+    return `M${f(x0)} ${f(y0)} A${f(r1)} ${f(r1)} 0 ${large} 1 ${f(x1)} ${f(y1)} L${f(x2)} ${f(y2)} A${f(r0)} ${f(r0)} 0 ${large} 0 ${f(x3)} ${f(y3)} Z`;
+  }
+  const o0 = a0 + c / r1;
+  const o1 = a1 - c / r1;
+  const i0 = a0 + c / r0;
+  const i1 = a1 - c / r0;
+  const largeOuter = o1 - o0 > Math.PI ? 1 : 0;
+  const largeInner = i1 - i0 > Math.PI ? 1 : 0;
+  const p = (r: number, a: number) => point(cx, cy, r, a).map(f).join(' ');
+  return [
+    `M${p(r1, o0)}`,
+    `A${f(r1)} ${f(r1)} 0 ${largeOuter} 1 ${p(r1, o1)}`,
+    `A${f(c)} ${f(c)} 0 0 1 ${p(r1 - c, a1)}`,
+    `L${p(r0 + c, a1)}`,
+    `A${f(c)} ${f(c)} 0 0 1 ${p(r0, i1)}`,
+    `A${f(r0)} ${f(r0)} 0 ${largeInner} 0 ${p(r0, i0)}`,
+    `A${f(c)} ${f(c)} 0 0 1 ${p(r0 + c, a0)}`,
+    `L${p(r1 - c, a0)}`,
+    `A${f(c)} ${f(c)} 0 0 1 ${p(r1, o0)}`,
+    'Z',
+  ].join(' ');
 }
 
 /** The radii of an arc's lane: lane 0 is the outer edge of the ring. */
@@ -96,6 +121,8 @@ function DialArt({
   const { cx, cy, r0, r1, size } = g;
   const mid = (r0 + r1) / 2;
   const gap = Math.max(1, size / 260);
+  /** How round the arcs' corners are: a little, in proportion to the dial. */
+  const corner = Math.max(3, size / 42);
   return (
     <Svg width={size} height={size}>
       <Circle cx={cx} cy={cy} r={mid} stroke={Colors.surfaceHigh} strokeWidth={r1 - r0} fill="none" />
@@ -114,7 +141,7 @@ function DialArt({
         return (
           <Path
             key={arc.id}
-            d={arcPath(cx, cy, a + gap / 2, b - gap / 2, arc.start, arc.end)}
+            d={arcPath(cx, cy, a + gap / 2, b - gap / 2, arc.start, arc.end, corner)}
             fill={arc.rough ? Colors.surfaceHigh : arc.color}
             fillOpacity={arc.dim ? 0.3 : 1}
             stroke={arc.rough || lit ? (lit ? Colors.ink : arc.color) : Colors.surface}
@@ -126,7 +153,7 @@ function DialArt({
       })}
       {ghost && (
         <Path
-          d={arcPath(cx, cy, r0 - 3, r1 + 3, ghost.start, ghost.end)}
+          d={arcPath(cx, cy, r0 - 3, r1 + 3, ghost.start, ghost.end, corner + 1)}
           fill={ghost.color ?? Colors.ink}
           stroke={Colors.ink}
           strokeWidth={2}
@@ -286,7 +313,7 @@ export function MiniDial({ size, arcs, ghost }: { size: number; arcs: DialArc[];
       <DialArt g={g} arcs={arcs.map((a) => ({ ...a, color: Colors.inkMuted, dim: true, rough: false, lane: 0, lanes: 1 }))} ghost={null} segments={false} />
       <View style={StyleSheet.absoluteFill}>
         <Svg width={size} height={size}>
-          <Path d={arcPath(g.cx, g.cy, g.r0, g.r1, ghost.start, ghost.end)} fill={ghost.color} />
+          <Path d={arcPath(g.cx, g.cy, g.r0, g.r1, ghost.start, ghost.end, 3)} fill={ghost.color} />
         </Svg>
       </View>
     </View>
