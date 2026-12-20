@@ -3,10 +3,13 @@ import { AppState, Platform } from 'react-native';
 
 import { kv } from '@/lib/kv';
 
-const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
-const key = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+// LockIn's own Supabase project. The publishable key is meant to ship inside the app:
+// row-level security, not the key, keeps each account's data to itself.
+// .env.local can point a development build at another project.
+const url = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://mwkwtdepbhjzzqrsnkfx.supabase.co';
+const key = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_FpiXrf-0E9Hk30kOdp5MAg_z_JySuwJ';
 
-/** Null until the Supabase project is set in .env.local; the app then runs offline-only. */
+/** Null only if both are emptied; the app then runs offline-only. */
 export const supabase =
   url && key
     ? createClient(url, key, {

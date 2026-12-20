@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { AppText } from '@/components/app-text';
-import { Colors, MaxContentWidth, Radius, Spacing, Type } from '@/constants/theme';
+import { Colors, MaxContentWidth, Radius, Spacing, TabBarSpace, Type } from '@/constants/theme';
 import { closeSwipedRowOutside } from '@/components/swipe-to-delete';
 import { confirmAction } from '@/lib/confirm';
 import { useCenteredBottomOffset } from '@/lib/keyboard';
@@ -16,7 +16,18 @@ import { CAN_USE_CAMERA, pickImage, type ImageSource } from './images';
 import { noteProgress, type Note } from './model';
 import { NotesStore, getNote, useNote } from './store';
 
-export function NoteEditor({ id, focusTitle }: { id: string; focusTitle: boolean }) {
+type EditorProps = {
+  id: string;
+  focusTitle: boolean;
+  /**
+   * Shown beside the notes list (tablet, computer) instead of as its own page:
+   * no back button, room for the tab bar, and deleting calls `onClose`.
+   */
+  embedded?: boolean;
+  onClose?: () => void;
+};
+
+export function NoteEditor({ id, focusTitle, embedded = false, onClose = () => router.back() }: EditorProps) {
   const note = useNote(id);
 
   // A note opened and left untouched disappears instead of cluttering the list.
@@ -29,10 +40,10 @@ export function NoteEditor({ id, focusTitle }: { id: string; focusTitle: boolean
       </View>
     );
   }
-  return <Editor note={note} focusTitle={focusTitle} />;
+  return <Editor note={note} focusTitle={focusTitle} embedded={embedded} onClose={onClose} />;
 }
 
-function Editor({ note, focusTitle }: { note: Note; focusTitle: boolean }) {
+function Editor({ note, focusTitle, embedded, onClose }: { note: Note; focusTitle: boolean; embedded: boolean; onClose(): void }) {
   const insets = useSafeAreaInsets();
   const [sorted, setSorted] = useState(false);
   const progress = noteProgress(note);
@@ -67,7 +78,7 @@ function Editor({ note, focusTitle }: { note: Note; focusTitle: boolean }) {
   const remove = () =>
     confirmAction('Törlöd a jegyzetet?', 'A benne lévő feladatok is törlődnek, és nem lehet visszahozni.', 'Törlés', () => {
       NotesStore.remove(note.id);
-      router.back();
+      onClose();
     });
 
   return (
@@ -79,9 +90,11 @@ function Editor({ note, focusTitle }: { note: Note; focusTitle: boolean }) {
         return false;
       }}>
       <View style={[styles.header, { paddingTop: insets.top + Spacing.sm }]}>
-        <IconButton label="Vissza" onPress={() => router.back()}>
-          <Path d="M14 5 L7 12 L14 19" stroke={Colors.ink} strokeWidth={2.4} fill="none" strokeLinecap="round" strokeLinejoin="round" />
-        </IconButton>
+        {!embedded && (
+          <IconButton label="Vissza" onPress={() => router.back()}>
+            <Path d="M14 5 L7 12 L14 19" stroke={Colors.ink} strokeWidth={2.4} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+          </IconButton>
+        )}
         <View style={styles.flex} />
         <Pressable
           accessibilityRole="switch"
@@ -108,7 +121,7 @@ function Editor({ note, focusTitle }: { note: Note; focusTitle: boolean }) {
         style={styles.flex}
         bottomOffset={bottomOffset}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + (typing ? bottomOffset : TOOLBAR_SPACE) }]}>
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + (typing ? bottomOffset : TOOLBAR_SPACE + (embedded ? TabBarSpace : 0)) }]}>
         <TextInput
           value={note.title}
           onChangeText={(title) => NotesStore.setTitle(note.id, title)}

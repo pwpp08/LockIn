@@ -20,14 +20,16 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { ConfirmHost } from '@/components/confirm-host';
 import { Colors } from '@/constants/theme';
 import { useLockSync } from '@/features/locks/sync';
+import { startSync, stopSync } from '@/features/sync/engine';
 import { useReminderSync } from '@/features/notes/reminders';
 import { stopAlert } from '@/features/timer/alerts';
 import { useTimerOverLockScreen } from '@/features/timer/lock-screen';
 import { TimerProvider, useTimer } from '@/features/timer/timer-store';
 import { UpdatePrompt } from '@/features/update/update-prompt';
 import { autoCheck } from '@/features/update/updater';
-import { AuthProvider } from '@/lib/auth';
+import { AuthProvider, useAuth } from '@/lib/auth';
 import { useBackIsDone } from '@/lib/back-is-done';
+import { useOrientationPolicy } from '@/lib/layout';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -41,6 +43,7 @@ export default function RootLayout() {
     Inter_700Bold,
   });
   const ready = fontsLoaded || fontError != null;
+  useOrientationPolicy();
 
   useEffect(() => {
     if (ready) SplashScreen.hideAsync();
@@ -53,6 +56,7 @@ export default function RootLayout() {
       <KeyboardProvider>
       <AuthProvider>
         <TimerProvider>
+          <CloudSync />
           <LockSync />
           <ReminderSync />
           <BackIsDone />
@@ -104,6 +108,16 @@ function UpdateCheck() {
       sub.remove();
     };
   }, []);
+  return null;
+}
+
+/** Phone ↔ tablet sync runs while signed in (Beállítások → Szinkronizálás). */
+function CloudSync() {
+  const userId = useAuth().session?.user.id ?? null;
+  useEffect(() => {
+    if (userId) startSync(userId);
+    else stopSync();
+  }, [userId]);
   return null;
 }
 

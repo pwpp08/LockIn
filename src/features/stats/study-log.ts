@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 import { addDays, dayKey, startOfDay } from '@/lib/dates';
 import { loadJson, saveJson } from '@/lib/kv';
+import { onSyncedChange } from '@/lib/kv-events';
 
 /**
  * Study time per local calendar day, in milliseconds: `{ "2026-12-19": 5400000 }`.
@@ -10,13 +11,32 @@ import { loadJson, saveJson } from '@/lib/kv';
 export type StudyLog = Record<string, number>;
 
 const KEY = 'study.log.v1';
+/** The other synced devices' logs (see features/sync); what is shown is the sum of all of them. */
+const OTHERS_KEY = 'study.log.others.v1';
 
-let log: StudyLog = loadJson<StudyLog>(KEY) ?? {};
+/** Only this device's study: the timer adds to it, and it is what sync sends. */
+let own: StudyLog = loadJson<StudyLog>(KEY) ?? {};
+let others: StudyLog[] = loadJson<StudyLog[]>(OTHERS_KEY) ?? [];
+let log: StudyLog = sum(own, others);
 const listeners = new Set<() => void>();
 
+function sum(mine: StudyLog, rest: StudyLog[]): StudyLog {
+  if (rest.length === 0) return mine;
+  const out = { ...mine };
+  for (const other of rest) for (const [day, ms] of Object.entries(other)) out[day] = (out[day] ?? 0) + ms;
+  return out;
+}
+
+onSyncedChange<StudyLog[]>(OTHERS_KEY, (next) => {
+  others = next;
+  log = sum(own, others);
+  listeners.forEach((l) => l());
+});
+
 function commit(next: StudyLog) {
-  log = next;
-  saveJson(KEY, log);
+  own = next;
+  log = sum(own, others);
+  saveJson(KEY, own);
   listeners.forEach((l) => l());
 }
 
@@ -37,7 +57,7 @@ export function splitByDay(from: number, to: number): [string, number][] {
 /** `ms` of study that ended at `endedAt` (it is spread back over midnight if it crossed one). */
 export function addStudy(endedAt: number, ms: number) {
   if (!(ms > 0)) return;
-  const next = { ...log };
+  const next = { ...own };
   for (const [key, piece] of splitByDay(endedAt - ms, endedAt)) next[key] = (next[key] ?? 0) + piece;
   commit(next);
 }
