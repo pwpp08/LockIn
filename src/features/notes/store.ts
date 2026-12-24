@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { formatDayTitle, parseDayKey } from '@/lib/dates';
 import { loadJson, saveJson } from '@/lib/kv';
@@ -7,7 +7,19 @@ import { onFlushRequest, onSyncedChange } from '@/lib/kv-events';
 
 import { sweepUnusedImages } from './images';
 
-import { groupRange, hasContent, imageUris, indentOf, newBlock, newId, normalizeIndents, toggleDone, type Block, type Note } from './model';
+import {
+  groupRange,
+  hasContent,
+  imageUris,
+  indentOf,
+  newBlock,
+  newId,
+  normalizeIndents,
+  sortByTime,
+  toggleDone,
+  type Block,
+  type Note,
+} from './model';
 
 const KEY = 'notes.v1';
 const SAVE_DELAY = 400;
@@ -58,9 +70,20 @@ function flush() {
 }
 
 // Typing changes the notes on every key, so writes are batched; leaving the app saves at once.
+// Only when something is waiting: a second browser tab left open holds older notes,
+// and writing them back on hide would undo what was typed in this one.
 AppState.addEventListener('change', (state) => {
-  if (state !== 'active') flush();
+  if (state !== 'active' && saveTimer) flush();
 });
+
+// Another tab of the web app saved: show that, unless this one is in the middle of saving.
+if (Platform.OS === 'web' && typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== KEY || saveTimer) return;
+    notes = loadJson<Note[]>(KEY) ?? [];
+    listeners.forEach((listener) => listener());
+  });
+}
 
 // Sync reads the device copy, so it first saves what is still waiting in the batch.
 onFlushRequest(() => {
@@ -113,6 +136,18 @@ function touch(note: Note, change: Partial<Note>): Note {
 
 function withNote(id: string, change: (note: Note) => Partial<Note>) {
   commit(notes.map((n) => (n.id === id ? touch(n, change(n)) : n)));
+}
+
+/** The page without the lines in `ids`; a subtask whose task is one of them steps out. */
+function without(blocks: Block[], ids: Set<string>): Block[] {
+  let parentLeft = false;
+  const out: Block[] = [];
+  for (const block of blocks) {
+    if (indentOf(block) === 0) parentLeft = ids.has(block.id);
+    if (ids.has(block.id)) continue;
+    out.push(parentLeft && indentOf(block) > 0 ? { ...block, indent: 0 } : block);
+  }
+  return normalizeIndents(out);
 }
 
 export const NotesStore = {
@@ -172,7 +207,7 @@ export const NotesStore = {
     const left = normalizeIndents([...from.blocks.slice(0, start), ...from.blocks.slice(end)]);
     let next = notes.map((n) => (n.id === from.id ? touch(n, { blocks: left }) : n));
     const page = next.find((n) => n.day === day);
-    if (page) next = next.map((n) => (n === page ? touch(n, { blocks: [...n.blocks.filter(hasContent), ...group] }) : n));
+    if (page) next = next.map((n) => (n === page ? touch(n, { blocks: sortByTime([...n.blocks.filter(hasContent), ...group]) }) : n));
     else next = [newDayPage(day, group), ...next];
     commit(next);
   },
@@ -199,12 +234,10 @@ export const NotesStore = {
           return parent >= 0 && ids.has(n.blocks[parent].id) ? b : { ...b, indent: 0 };
         }),
     );
-    let next = notes.map((n) =>
-      n.blocks.some((b) => ids.has(b.id)) ? touch(n, { blocks: normalizeIndents(n.blocks.filter((b) => !ids.has(b.id))) }) : n,
-    );
+    let next = notes.map((n) => (n.blocks.some((b) => ids.has(b.id)) ? touch(n, { blocks: without(n.blocks, ids) }) : n));
     const page = next.find((n) => n.day === day);
-    if (page) next = next.map((n) => (n === page ? touch(n, { blocks: [...n.blocks.filter(hasContent), ...moved] }) : n));
-    else next = [newDayPage(day, moved), ...next];
+    if (page) next = next.map((n) => (n === page ? touch(n, { blocks: sortByTime([...n.blocks.filter(hasContent), ...moved]) }) : n));
+    else next = [newDayPage(day, sortByTime(moved)), ...next];
     commit(next);
   },
 };

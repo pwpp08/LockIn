@@ -1,5 +1,5 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
@@ -29,7 +29,16 @@ export function TimerBuilder({ timer }: { timer: TimerApi }) {
   const { draft, setDraft, templates, activeTemplate } = timer;
   const total = totalMinutes(draft);
   const study = totalMinutes(draft, 'study');
-  const endsAt = new Date(timer.now + total * 60_000);
+  const [now, setNow] = useState(() => Date.now());
+  useFocusEffect(
+    useCallback(() => {
+      const tick = () => setNow(Date.now());
+      tick();
+      const id = setInterval(tick, 30_000);
+      return () => clearInterval(id);
+    }, []),
+  );
+  const endsAt = new Date(now + total * 60_000);
 
   // Leaving the tab slides a swiped row back, so Back isn't held by a hidden row.
   useFocusEffect(useCallback(() => closeSwipedRow, []));
@@ -104,7 +113,7 @@ export function TimerBuilder({ timer }: { timer: TimerApi }) {
           renderItem={(segment, handle) => (
             <SwipeToDelete
               label={`${segment.name?.trim() || KIND_LABEL[segment.kind]} törlése`}
-              onDelete={() => setDraft(draft.filter((s) => s.id !== segment.id))}>
+              onDelete={() => timer.removeSegment(segment.id)}>
               <SegmentRow
                 segment={segment}
                 handle={handle}
@@ -128,8 +137,6 @@ export function TimerBuilder({ timer }: { timer: TimerApi }) {
           </AppText>
         </View>
       )}
-
-      <PillButton label="Indítás" disabled={draft.length === 0} onPress={() => timer.start()} style={styles.start} />
 
       <View style={styles.section}>
         <AppText variant="small" color="inkMuted">
@@ -187,7 +194,7 @@ function TodayStudy() {
         <AppText variant="small" color="inkMuted">
           Ma tanultál
         </AppText>
-        <AppText variant="heading">{ms >= 60_000 ? formatMinutes(ms / 60_000) : '0p'}</AppText>
+        <AppText variant="heading">{ms >= 60_000 ? formatMinutes(ms / 60_000) : '0 p'}</AppText>
       </View>
       <AppText variant="small" color="blue">
         Statisztika ›
@@ -294,7 +301,8 @@ const styles = StyleSheet.create({
     paddingRight: 6,
   },
   kindMark: { width: 6, height: 30, borderRadius: 3 },
-  name: { flex: 1, color: Colors.ink, paddingVertical: 6, paddingHorizontal: Spacing.sm },
+  // minWidth 0: a browser input is otherwise wide enough to push the minute buttons off a phone screen.
+  name: { flex: 1, minWidth: 0, color: Colors.ink, paddingVertical: 6, paddingHorizontal: Spacing.sm },
   minutes: { width: 58, textAlign: 'center' },
   round: {
     width: 38,
@@ -306,7 +314,6 @@ const styles = StyleSheet.create({
   },
   addRow: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.xs },
   summary: { textAlign: 'center' },
-  start: { minHeight: 60 },
   flex: { flex: 1 },
   pressed: { opacity: 0.7 },
 });

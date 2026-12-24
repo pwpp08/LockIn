@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { AppState, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -11,7 +11,7 @@ import { AppText } from '@/components/app-text';
 import { PillButton } from '@/components/pill-button';
 import { Colors, MaxContentWidth, Radius, Spacing } from '@/constants/theme';
 import { EventSheet, type EventDraft } from '@/features/calendar/event-sheet';
-import { EventsStore, eventsOn, useEvents } from '@/features/calendar/events';
+import { EventsStore, dayDiff, eventsOn, useEvents } from '@/features/calendar/events';
 import { confirmAction } from '@/lib/confirm';
 import { formatLongDay, formatRelativeDay, parseDayKey, startOfDay } from '@/lib/dates';
 
@@ -24,6 +24,8 @@ import { NotesStore, getDayPage } from './store';
 
 const STEP = 15;
 const DURATIONS = [15, 30, 45, 60, 90, 120, 180];
+/** The hours offered when the start time is tapped. */
+const HOURS = Array.from({ length: 17 }, (_, i) => i + 7);
 /** How long a new event dropped on the dial is, before the sheet sets its length. */
 const NEW_LENGTH = 60;
 /** Holding a task's chip this long picks it up to drop on the dial. */
@@ -49,13 +51,22 @@ function useNowMinutes(active: boolean): number {
   const [now, setNow] = useState(read);
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(() => setNow(read()), 30_000);
-    return () => clearInterval(timer);
+    // At once too: the last reading is old after another day, or after the background.
+    const tick = () => setNow(read());
+    const first = setTimeout(tick, 0);
+    const timer = setInterval(tick, 30_000);
+    const sub = AppState.addEventListener('change', (state) => state === 'active' && tick());
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+      sub.remove();
+    };
   }, [active]);
   return now;
 }
 
-type Editing = { blockId: string | null; start: number };
+/** `fromHour`: opened from an empty hour of the dial, which then wins over the task's old time. */
+type Editing = { blockId: string | null; start: number; fromHour?: boolean };
 /** The new event while it is held on the dial (`drawing`) and while the sheet names it (`naming`). */
 type Ghost = { start: number; end: number; mode: 'drawing' | 'naming' };
 
@@ -71,7 +82,7 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
   const blocks = dayPage(notes, day)?.blocks ?? [];
   const tasks = plannable(blocks);
   const timed = tasks.filter(isTimed);
-  const unplanned = tasks.filter((b) => !isTimed(b));
+  const unplanned = tasks.filter((b) => !isTimed(b) && !b.done);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [ghost, setGhost] = useState<Ghost | null>(null);
   const [eventDraft, setEventDraft] = useState<EventDraft | null>(null);
@@ -126,7 +137,7 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
       return;
     }
     if (tasks.length === 0) return;
-    setEditing({ blockId: null, start: Math.floor(minute / 30) * 30 });
+    setEditing({ blockId: null, start: Math.floor(minute / 30) * 30, fromHour: true });
   };
 
   // Dragging a task's chip onto the dial.
@@ -209,7 +220,7 @@ export function DayTimeline({ notes, day, isToday }: { notes: Note[]; day: strin
   ) : ghost ? (
     <DialCenter label="kezdés" value={formatMinutes(ghost.start)} title="Új esemény" />
   ) : isToday ? (
-    <NextUp items={items} now={now} />
+    <NextUp items={items} day={day} now={now} />
   ) : (
     <DayName day={day} count={items.length} />
   );
@@ -339,13 +350,20 @@ function DialCenter({ label, value, title }: { label: string; value: string; tit
 }
 
 /** Today: what is on now and how long it still lasts, or how long until the next thing. */
-function NextUp({ items, now }: { items: Item[]; now: number }) {
+function NextUp({ items, day, now }: { items: Item[]; day: string; now: number }) {
   const live = items.filter((i) => !quiet(i));
   const current = live.filter((i) => i.start <= now && now < i.end).sort((a, b) => a.end - b.end)[0];
   const next = live.filter((i) => i.start > now).sort((a, b) => a.start - b.start)[0];
-  if (current) return <DialCenter label="még tart" value={formatSpan(current.end - now)} title={titleOf(current)} />;
-  if (next) return <DialCenter label="kezdődik" value={formatSpan(next.start - now)} title={titleOf(next)} />;
+  if (current) return <DialCenter label="még tart" value={formatSpan(endFrom(current, day) - now)} title={titleOf(current)} />;
+  if (next) return <DialCenter label="kezdésig" value={formatSpan(next.start - now)} title={titleOf(next)} />;
   return <DialCenter label={items.length > 0 ? 'mára ennyi volt' : 'most'} value={formatMinutes(now)} title={items.length > 0 ? undefined : 'Szabad a nap'} />;
+}
+
+/** The minute it ends, counted from `day`'s midnight: an event may run into later days. */
+function endFrom(item: Item, day: string): number {
+  if (item.kind !== 'event' || item.event.end <= day || !item.event.endTime) return item.end;
+  const [h, m] = item.event.endTime.split(':').map(Number);
+  return dayDiff(day, item.event.end) * 1440 + h * 60 + m;
 }
 
 /** Another day: how far away it is, its weekday, and its date. */
@@ -535,7 +553,7 @@ function DraggableChip({ block, drag, hidden, onPress }: { block: Block; drag: C
 function defaultStart(timed: Block[], now: number | null): number {
   const after = Math.max(0, ...timed.map((b) => (typeof b.end === 'number' ? b.end : (b.start ?? 0) + 60)));
   const base = timed.length > 0 ? after : now !== null ? Math.ceil((now + 1) / 60) * 60 : 9 * 60;
-  return Math.min(23 * 60, Math.ceil(base / STEP) * STEP);
+  return Math.min(23 * 60, Math.max(timed.length > 0 ? 0 : 8 * 60, Math.ceil(base / STEP) * STEP));
 }
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
@@ -563,7 +581,7 @@ function TimeSheet({
       <View style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.md }]}>
         <View style={styles.sheetInner}>
           {block ? (
-            <TimeEditor key={block.id} block={block} initialStart={editing.start} onSave={onSave} onClose={onClose} />
+            <TimeEditor key={block.id} block={block} initialStart={editing.start} fromHour={editing.fromHour} onSave={onSave} onClose={onClose} />
           ) : (
             <>
               <AppText variant="heading">Mit csinálsz {formatMinutes(editing.start)}-kor?</AppText>
@@ -597,22 +615,25 @@ function TimeSheet({
 function TimeEditor({
   block,
   initialStart,
+  fromHour = false,
   onSave,
   onClose,
 }: {
   block: Block;
   initialStart: number;
+  fromHour?: boolean;
   onSave(blockId: string, change: Pick<Block, 'start' | 'end' | 'remind'>): void;
   onClose(): void;
 }) {
   const wasTimed = isTimed(block);
-  const [start, setStart] = useState(() => clamp(wasTimed ? (block.start ?? initialStart) : initialStart, 0, 1440 - STEP));
+  const [start, setStart] = useState(() => clamp(wasTimed && !fromHour ? (block.start ?? initialStart) : initialStart, 0, 1440 - STEP));
   // null: only roughly when ("kb."), no end.
   const [length, setLength] = useState<number | null>(() =>
     wasTimed ? (typeof block.end === 'number' ? Math.max(STEP, block.end - (block.start ?? 0)) : null) : 60,
   );
   const end = length === null ? null : Math.min(1440, start + length);
   const [remind, setRemind] = useState(block.remind === true);
+  const [pickingHour, setPickingHour] = useState(false);
   const toggleRemind = async () => {
     if (remind) setRemind(false);
     else if (await allowReminders()) setRemind(true);
@@ -632,7 +653,23 @@ function TimeEditor({
         </AppText>
       </View>
 
-      <Stepper label="Kezdés" value={formatMinutes(start)} onShift={shiftStart} />
+      <Stepper label="Kezdés" value={formatMinutes(start)} onShift={shiftStart} onPressValue={() => setPickingHour(!pickingHour)} />
+
+      {pickingHour && (
+        <View style={styles.durations}>
+          {HOURS.map((h) => (
+            <DurationChip
+              key={h}
+              label={`${h}:00`}
+              active={start === h * 60}
+              onPress={() => {
+                setStart(h * 60);
+                setPickingHour(false);
+              }}
+            />
+          ))}
+        </View>
+      )}
 
       <View style={styles.durations}>
         <DurationChip label="Csak kb." active={length === null} onPress={() => setLength(null)} />
@@ -677,7 +714,7 @@ function durationLabel(minutes: number): string {
   return `${String(hours).replace('.', ',')} ó`;
 }
 
-function Stepper({ label, value, onShift }: { label: string; value: string; onShift(delta: number): void }) {
+function Stepper({ label, value, onShift, onPressValue }: { label: string; value: string; onShift(delta: number): void; onPressValue?(): void }) {
   return (
     <View style={styles.stepper}>
       <AppText variant="bodyStrong" style={styles.stepperLabel}>
@@ -685,9 +722,11 @@ function Stepper({ label, value, onShift }: { label: string; value: string; onSh
       </AppText>
       <StepButton label="−1 ó" onPress={() => onShift(-60)} />
       <StepButton label="−15" onPress={() => onShift(-STEP)} />
-      <AppText variant="heading" style={styles.stepperValue}>
-        {value}
-      </AppText>
+      <Pressable accessibilityRole="button" accessibilityLabel={`${label}: ${value}`} disabled={!onPressValue} onPress={onPressValue} hitSlop={8}>
+        <AppText variant="heading" color={onPressValue ? 'blue' : 'ink'} style={styles.stepperValue}>
+          {value}
+        </AppText>
+      </Pressable>
       <StepButton label="+15" onPress={() => onShift(STEP)} />
       <StepButton label="+1 ó" onPress={() => onShift(60)} />
     </View>

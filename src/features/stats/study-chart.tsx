@@ -9,6 +9,8 @@ import type { StudyStats } from './study-log';
 
 const CHART_HEIGHT = 160;
 const HOUR = 3_600_000;
+/** Past days: quieter than today's blue, still easy to see on the card. */
+const PAST_BAR = '#728290';
 
 /** One bar per day; the dashed line is the daily average. Today is the last bar. */
 export function StudyChart({ stats }: { stats: StudyStats }) {
@@ -59,7 +61,7 @@ export function StudyChart({ stats }: { stats: StudyStats }) {
                   style={[
                     styles.bar,
                     { height: h, borderRadius: few ? 8 : 3 },
-                    { backgroundColor: today ? Colors.blue : Colors.blueSoft },
+                    { backgroundColor: today ? Colors.blue : PAST_BAR },
                   ]}
                 />
               </View>

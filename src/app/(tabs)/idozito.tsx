@@ -1,6 +1,7 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback } from 'react';
 
+import { PillButton } from '@/components/pill-button';
 import { Screen } from '@/components/screen';
 import { TimerBuilder } from '@/features/timer/builder';
 import { TimerFinished } from '@/features/timer/finished';
@@ -18,7 +19,12 @@ export default function TimerScreen() {
   );
 
   return (
-    <Screen>
+    <Screen
+      dock={
+        !timer.finished && !running ? (
+          <PillButton label="Indítás" disabled={timer.draft.length === 0} onPress={() => timer.start()} />
+        ) : undefined
+      }>
       {timer.finished ? (
         <TimerFinished timer={timer} result={timer.finished} />
       ) : running ? null : (

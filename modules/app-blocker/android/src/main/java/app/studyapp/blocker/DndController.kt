@@ -29,7 +29,9 @@ internal object DndController {
   @Synchronized
   fun update(context: Context) {
     val ctx = context.applicationContext
-    val want = BlockerStore.config(ctx).dndWhileLocked && anyLocked(ctx)
+    // Quiet only when the lock can really hold: otherwise the apps stay open and the phone just goes silent.
+    val enforced = BlockerMonitorService.hasUsageAccess(ctx) && BlockerMonitorService.canCover(ctx)
+    val want = BlockerStore.config(ctx).dndWhileLocked && enforced && anyLocked(ctx)
     apply(ctx, want)
   }
 

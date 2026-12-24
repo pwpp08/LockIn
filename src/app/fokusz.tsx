@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { AppText } from '@/components/app-text';
+import { UndoBar } from '@/components/dock';
 import { Dome } from '@/components/dome';
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import { ChainStrip } from '@/features/timer/chain-strip';
@@ -159,12 +160,12 @@ function FocusRun({ timer, run, locked }: { timer: TimerApi; run: Run; locked: b
             </Pressable>
           )}
           <AppText variant="small" style={styles.dim}>
-            {run.index + 1}. kör a {run.segments.length}-ból
+            {run.index + 1} / {run.segments.length}. kör
           </AppText>
         </View>
 
         {/* Room for the stop button, so pausing doesn't shift the clock. */}
-        <View style={styles.stopSlot}>{paused && <HoldToStop onStop={timer.stop} onLetGoEarly={showStopHint} />}</View>
+        <View style={styles.stopSlot}>{paused ? <HoldToStop onStop={timer.stop} onLetGoEarly={showStopHint} /> : <UndoBar />}</View>
 
         <View style={styles.clockBlock}>
           <AppText variant="heading" style={styles.light}>

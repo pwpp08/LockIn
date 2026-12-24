@@ -34,7 +34,8 @@ const toMinutes = (time: string | null, fallback: number) => {
 /** The timed events on `day`; one that runs over midnight shows its part on this day. */
 function eventItems(events: CalendarEvent[], day: string): Item[] {
   return eventsOn(events, day)
-    .filter((e) => !e.allDay)
+    // One that ends at 00:00 is over before this day begins.
+    .filter((e) => !e.allDay && !(e.start !== day && e.end === day && e.endTime === '00:00'))
     .map((event) => {
       const start = event.start === day ? toMinutes(event.startTime, 0) : 0;
       const end = event.end === day ? toMinutes(event.endTime, 1440) : 1440;

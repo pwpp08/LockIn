@@ -18,6 +18,7 @@ import {
   canIndent,
   formatTimeRange,
   groupRange,
+  hasContent,
   indentOf,
   moveGroup,
   newBlock,
@@ -30,11 +31,14 @@ import {
   type NoteImage,
 } from './model';
 import { NotesStore } from './store';
+import { offerUndo } from '@/lib/undo';
 
 /** Room the toolbar takes above the keyboard; scroll views keep the focused line clear of it. */
 export const TOOLBAR_SPACE = 104;
 
 const BLUR_GRACE_MS = 250;
+/** A browser textarea doesn't grow with its text on its own: long lines were cut off. */
+export const WEB_GROW = Platform.OS === 'web' ? ({ fieldSizing: 'content' } as unknown as TextStyle) : null;
 /** How far a subtask is pulled in, and how far the handle must be dragged to do it. */
 const INDENT = 28;
 
@@ -132,6 +136,18 @@ export function useBlockEditor({ blocks, read, write, sorted, prune, background,
     const [start, end] = groupRange(all, i);
     const next = all.map((b, j) => (j > start && j < end ? { ...b, indent: 0 } : b));
     write(normalizeIndents(next.filter((b) => b.id !== id)));
+
+    const block = all[i];
+    if (!hasContent(block)) return;
+    const subtasks = new Set(all.slice(start + 1, end).map((b) => b.id));
+    offerUndo(block.type === 'image' ? 'Kép törölve' : block.type === 'task' ? 'Feladat törölve' : 'Sor törölve', () => {
+      // Put back into the page as it is now, so whatever was typed since stays.
+      const now = read();
+      if (now.some((b) => b.id === id)) return;
+      const restored = [...now];
+      restored.splice(Math.min(i, restored.length), 0, block);
+      write(normalizeIndents(restored.map((b) => (subtasks.has(b.id) ? { ...b, indent: 1 } : b))));
+    });
   };
 
   const onMove = (from: number, to: number, shift: number) => {
@@ -334,16 +350,23 @@ function ImageRow({
   onOpen(): void;
 }) {
   const ratio = image && image.height > 0 ? Math.max(image.width / image.height, 0.75) : 4 / 3;
+  const [failed, setFailed] = useState<string | null>(null);
   return (
     <View style={[styles.blockRow, styles.imageRow, { backgroundColor: background }]}>
       <View style={[styles.handleWrap, styles.imageHandle]}>{handle}</View>
       <Pressable accessibilityRole="imagebutton" accessibilityLabel="Kép megnyitása" onPress={onOpen} style={styles.imageWrap}>
-        {image ? (
-          <Image source={{ uri: image.uri }} style={[styles.image, { aspectRatio: ratio }]} contentFit="cover" transition={150} />
+        {image && failed !== image.uri ? (
+          <Image
+            source={{ uri: image.uri }}
+            style={[styles.image, { aspectRatio: ratio }]}
+            contentFit="cover"
+            transition={150}
+            onError={() => setFailed(image.uri)}
+          />
         ) : (
           <View style={[styles.image, styles.imageMissing, { aspectRatio: ratio }]}>
             <AppText variant="small" color="inkMuted">
-              A kép nem található
+              {image ? 'Ez a kép a másik eszközön van' : 'A kép nem található'}
             </AppText>
           </View>
         )}
@@ -412,34 +435,34 @@ function BlockRow({
           />
         </View>
       )}
-      <TextInput
-        ref={setInput}
-        value={block.text}
-        onChangeText={onChangeText}
-        placeholder={isTask ? 'Feladat' : block.type === 'heading' ? 'Alcím' : 'Írj valamit…'}
-        placeholderTextColor={Colors.inkMuted}
-        multiline
-        submitBehavior={block.type === 'text' ? 'newline' : 'submit'}
-        onSubmitEditing={onSubmit}
-        onKeyPress={(e) => {
-          if (e.nativeEvent.key === 'Backspace' && block.text === '') onBackspaceEmpty();
-          // The browser doesn't honour submitBehavior on a multiline field: Enter would add a line break.
-          if (Platform.OS === 'web' && e.nativeEvent.key === 'Enter' && block.type !== 'text') {
-            e.preventDefault();
-            onSubmit();
-          }
-        }}
-        onFocus={onFocus}
-        onBlur={onBlur}
-        style={[textStyle, styles.input, { minHeight: Math.max(textStyle.lineHeight, 32) }, isTask && block.done && styles.done]}
-      />
-      {isTask && typeof block.start === 'number' && !focused && (
-        <View style={[styles.timeWrap, { height: Math.max(textStyle.lineHeight, 32) }]}>
+      <View style={styles.flex}>
+        <TextInput
+          ref={setInput}
+          value={block.text}
+          onChangeText={onChangeText}
+          placeholder={isTask ? 'Feladat' : block.type === 'heading' ? 'Alcím' : 'Írj valamit…'}
+          placeholderTextColor={Colors.inkMuted}
+          multiline
+          submitBehavior={block.type === 'text' ? 'newline' : 'submit'}
+          onSubmitEditing={onSubmit}
+          onKeyPress={(e) => {
+            if (e.nativeEvent.key === 'Backspace' && block.text === '') onBackspaceEmpty();
+            // The browser doesn't honour submitBehavior on a multiline field: Enter would add a line break.
+            if (Platform.OS === 'web' && e.nativeEvent.key === 'Enter' && block.type !== 'text') {
+              e.preventDefault();
+              onSubmit();
+            }
+          }}
+          onFocus={onFocus}
+          onBlur={onBlur}
+          style={[textStyle, styles.input, WEB_GROW, { minHeight: Math.max(textStyle.lineHeight, 32) }, isTask && block.done && styles.done]}
+        />
+        {isTask && typeof block.start === 'number' && !focused && (
           <AppText variant="small" color="inkMuted" style={styles.time}>
             {formatTimeRange(block)}
           </AppText>
-        </View>
-      )}
+        )}
+      </View>
       {focused && (
         <Pressable accessibilityRole="button" accessibilityLabel="Sor törlése" onPress={onRemove} hitSlop={6} style={styles.remove}>
           <Svg width={14} height={14} viewBox="0 0 14 14">
@@ -582,9 +605,8 @@ const styles = StyleSheet.create({
   viewer: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.94)', alignItems: 'center', justifyContent: 'center' },
   viewerImage: { width: '100%', height: '100%' },
   checkWrap: { justifyContent: 'center', marginRight: 4 },
-  input: { flex: 1, color: Colors.ink, padding: 0, margin: 0, paddingVertical: 4, textAlignVertical: 'top' },
+  input: { color: Colors.ink, padding: 0, margin: 0, paddingVertical: 4, textAlignVertical: 'top' },
   done: { color: Colors.inkMuted, textDecorationLine: 'line-through' },
-  timeWrap: { justifyContent: 'center' },
   time: { fontVariant: ['tabular-nums'] },
   remove: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   sticky: { position: 'absolute', left: 0, right: 0, bottom: 0 },

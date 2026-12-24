@@ -6,6 +6,7 @@ import { addStudy } from '@/features/stats/study-log';
 import * as feedback from '@/features/timer/feedback';
 import { askForTimerNotifications, syncTimerToSystem } from '@/features/timer/lock-screen';
 import * as T from '@/features/timer/model';
+import { offerUndo } from '@/lib/undo';
 import { loadJson, saveJson } from '@/lib/kv';
 import { onSyncedChange } from '@/lib/kv-events';
 
@@ -33,11 +34,15 @@ function initialRun(): { run: T.Run | null; finished: T.Finished | null } {
   const saved = loadJson<T.Run>(RUN_KEY);
   if (!saved) return { run: null, finished: null };
   const t = Date.now();
-  const settled = T.settle(saved, t);
-  // Time studied while the app was closed counts too: a finished run ended when its last segment did.
-  if (settled.finished) credit(settled.finished.studiedMs, settled.run.segmentStartedAt);
-  else credit(T.studiedSoFar(settled.run, t), settled.run.pausedAt ?? t);
-  return settled.finished ? { run: null, finished: settled.finished } : { run: settled.run, finished: null };
+  // Time studied while the app was closed counts too, each block on the day it ended.
+  const settled = T.settle(saved, t, credit);
+  if (settled.finished) {
+    // Cleared at once, or "Kész!" would come back on every launch.
+    saveJson(RUN_KEY, null);
+    return { run: null, finished: settled.finished };
+  }
+  credit(T.studiedSoFar(settled.run, t), settled.run.pausedAt ?? t);
+  return { run: settled.run, finished: null };
 }
 
 function useTimerState() {
@@ -90,6 +95,12 @@ function useTimerState() {
       onSyncedChange<T.Template[]>(TEMPLATES_KEY, (next) => {
         templatesRef.current = next;
         setTemplatesState(next);
+        // The open template is what is on screen: a stale copy would be saved back over the other device's edit.
+        const open = next.find((t) => t.id === activeRef.current);
+        if (open) {
+          setDraftState(open.segments);
+          saveJson(DRAFT_KEY, open.segments);
+        }
       }),
     [],
   );
@@ -110,6 +121,27 @@ function useTimerState() {
     },
     [commitTemplates],
   );
+
+  const draftRef = useRef(draft);
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  /** Takes one block out of the chain, with a moment to take that back. */
+  const removeSegment = (id: string) => {
+    const index = draft.findIndex((s) => s.id === id);
+    if (index < 0) return;
+    const segment = draft[index];
+    const template = activeRef.current;
+    setDraft(draft.filter((s) => s.id !== id));
+    offerUndo('Kör törölve', () => {
+      // Not into another chain opened meanwhile.
+      if (activeRef.current !== template || draftRef.current.some((s) => s.id === id)) return;
+      const next = [...draftRef.current];
+      next.splice(Math.min(index, next.length), 0, segment);
+      setDraft(next);
+    });
+  };
 
   const pop = useCallback(() => {
     bounce.set(withSequence(withTiming(1.09, { duration: 140 }), withSpring(1, { damping: 7, stiffness: 180 })));
@@ -141,7 +173,7 @@ function useTimerState() {
       const currentRun = runRef.current;
       if (!currentRun) return;
 
-      const settled = T.settle(currentRun, t);
+      const settled = T.settle(currentRun, t, credit);
       if (settled.finished) return finish(settled.finished, true, settled.run.segmentStartedAt);
       if (settled.advanced > 0 || t - lastCreditRef.current >= CREDIT_EVERY_MS) {
         lastCreditRef.current = t;
@@ -198,6 +230,7 @@ function useTimerState() {
   return {
     draft,
     setDraft,
+    removeSegment,
     templates,
     activeTemplate: templates.find((t) => t.id === activeTemplateId) ?? null,
     /** A new template from the chain on screen; it stays open for naming and editing. */
@@ -231,7 +264,8 @@ function useTimerState() {
       if (segments.length === 0) return;
       if (segments !== draft) setDraft(segments);
       feedback.tap();
-      askForTimerNotifications();
+      // The first time, the countdown is posted again once notifications are allowed.
+      askForTimerNotifications().then(() => syncTimerToSystem(runRef.current));
       const t = Date.now();
       lastMinuteRef.current = null;
       lastCreditRef.current = t;
@@ -257,6 +291,13 @@ function useTimerState() {
       setNow(Date.now());
       commitRun(result.run);
       pop();
+      offerUndo('Kör átugorva', () => {
+        // Only while the chain is still on the block the skip led to.
+        const now = runRef.current;
+        if (!now || now.index !== result.run.index || now.segmentStartedAt !== result.run.segmentStartedAt) return;
+        setNow(Date.now());
+        commitRun(r);
+      });
     },
     stop: () => {
       const r = runRef.current;

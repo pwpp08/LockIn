@@ -87,7 +87,7 @@ export function DayStatus({ notes, day, isToday }: { notes: Note[]; day: string;
               <LockLine />
             ) : (
               <AppText variant="small" color="inkMuted">
-                {isToday ? 'Amíg nincs mind kipipálva, a zárak zárva tartanak.' : 'Aznap ezek tartják zárva az appokat.'}
+                {isToday ? 'Pipáld ki mindet, és kész a nap.' : 'Aznap ezek tartják zárva az appokat.'}
               </AppText>
             )}
           </>

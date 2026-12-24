@@ -89,6 +89,8 @@ function Locks({ blocker }: { blocker: Blocker }) {
   }, [refresh]);
 
   const emergencyIndex = Math.max(0, EMERGENCY_STEPS.indexOf(settings.emergencyMinutes));
+  // Settings that would open a lock are frozen while one holds, like the rules themselves.
+  const anyLocking = states.some((s) => s.locking);
   const allSet = setup.usage && setup.overlay && setup.battery;
 
   return (
@@ -159,11 +161,12 @@ function Locks({ blocker }: { blocker: Blocker }) {
           <View style={styles.flex}>
             <AppText variant="bodyStrong">Feladat nélküli napon nincs zár</AppText>
             <AppText variant="small" color="inkMuted">
-              Ha egy napra nincs feladat, minden app nyitva marad.
+              {anyLocking ? 'Amíg valami zárva van, nem módosítható.' : 'Ha egy napra nincs feladat, minden app nyitva marad.'}
             </AppText>
           </View>
           <Switch
             value={settings.noTasksNoLock}
+            disabled={anyLocking}
             onValueChange={(on) => LocksStore.setSettings({ noTasksNoLock: on })}
             trackColor={{ true: Colors.blue, false: Colors.surfaceHigh }}
             thumbColor={Colors.ink}
@@ -208,11 +211,13 @@ function Locks({ blocker }: { blocker: Blocker }) {
           <Stepper
             label={`${settings.emergencyMinutes} perc`}
             onMinus={() => LocksStore.setSettings({ emergencyMinutes: EMERGENCY_STEPS[Math.max(0, emergencyIndex - 1)] })}
-            onPlus={() =>
+            onPlus={() => {
+              // A longer way out can't be set in the middle of a lock.
+              if (anyLocking) return;
               LocksStore.setSettings({
                 emergencyMinutes: EMERGENCY_STEPS[Math.min(EMERGENCY_STEPS.length - 1, emergencyIndex + 1)],
-              })
-            }
+              });
+            }}
           />
         </View>
       </View>

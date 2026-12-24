@@ -72,7 +72,11 @@ function oneDayPagePerDay(doc: ItemDoc<Note>) {
     for (const id of rest) {
       const other = doc.items[id];
       for (const b of other.v.blocks) {
-        if (seen.has(b.id)) continue;
+        if (seen.has(b.id)) {
+          // The same line on both pages: the page changed later knows its tick.
+          if (other.t > keep.t) blocks[blocks.findIndex((x) => x.id === b.id)] = b;
+          continue;
+        }
         seen.add(b.id);
         blocks.push(b);
       }

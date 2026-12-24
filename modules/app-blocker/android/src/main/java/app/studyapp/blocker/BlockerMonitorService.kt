@@ -185,6 +185,8 @@ class BlockerMonitorService : Service() {
     nextRecheckAt = Long.MAX_VALUE
     if (BlockerStore.rulesFor(this, pkg).isEmpty()) return
 
+    // Save the minutes used so far at every look, or a reboot or a killed service gives them back.
+    endSession()
     val decision = BlockerStore.decide(this, pkg, ongoingMs())
     if (decision != null) {
       cover(pkg, decision)
@@ -312,7 +314,11 @@ class BlockerMonitorService : Service() {
 class BlockerBootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     when (intent.action) {
-      Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> BlockerMonitorService.sync(context)
+      Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+        BlockerMonitorService.sync(context)
+        // A restart drops alarms: a running chain gets its countdown and its ring back.
+        TimerNotifier.update(context)
+      }
     }
   }
 }

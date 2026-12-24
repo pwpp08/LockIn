@@ -10,10 +10,13 @@ import { useToday } from '@/lib/use-today';
 import { isRuleLocking, minutesOfDay, type LockRule } from './model';
 import { useLocks } from './store';
 
+/** How far ahead the phone's blocker is told about tasks. */
+const LOCK_DAYS = 60;
+
 /**
  * Keeps the phone's blocker in step with the notes and the lock rules. The native
- * side decides on its own (even when this app is closed), so it gets the task
- * counts for the coming two weeks, not only today's.
+ * side decides on its own (even when this app is closed), so it gets the tasks
+ * of the coming two months, not only today's.
  */
 export function useLockSync() {
   const notes = useNotes();
@@ -39,11 +42,17 @@ export function useLockSync() {
           dndWhileLocked: settings.dndWhileLocked,
         }),
       );
-      blocker.setDayStatus(JSON.stringify(dayStatuses(notes, addDays(today, -1), 16)));
-      const open = dayTasks(notes, dayKey(today))
-        .filter((block) => !block.done)
-        .map((block) => ({ text: block.text.trim(), importance: block.importance }));
-      blocker.setTodayTasks(JSON.stringify({ date: dayKey(today), tasks: open }));
+      blocker.setDayStatus(JSON.stringify(dayStatuses(notes, addDays(today, -1), LOCK_DAYS + 1)));
+      // Each coming day's open tasks too: the blocked screen lists them even if the app wasn't opened that day.
+      const days: Record<string, { text: string; importance: string }[]> = {};
+      for (let i = 0; i < LOCK_DAYS; i++) {
+        const key = dayKey(addDays(today, i));
+        const open = dayTasks(notes, key)
+          .filter((block) => !block.done)
+          .map((block) => ({ text: block.text.trim(), importance: block.importance }));
+        if (open.length > 0) days[key] = open;
+      }
+      blocker.setTodayTasks(JSON.stringify({ days }));
     }, 300);
     return () => clearTimeout(timer);
   }, [notes, rules, settings, today]);

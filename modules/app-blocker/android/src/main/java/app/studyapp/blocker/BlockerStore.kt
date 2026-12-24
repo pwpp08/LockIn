@@ -105,13 +105,11 @@ internal object BlockerStore {
     }
   }
 
-  /** Today's unticked tasks; empty if the list was written on another day. */
+  /** Today's unticked tasks, from the days the app sent ahead. */
   fun openTasks(context: Context): List<OpenTask> {
     val raw = prefs(context).getString(KEY_TODAY, null) ?: return emptyList()
     return try {
-      val obj = JSONObject(raw)
-      if (obj.optString("date") != dayKey()) return emptyList()
-      val tasks = obj.optJSONArray("tasks") ?: return emptyList()
+      val tasks = JSONObject(raw).optJSONObject("days")?.optJSONArray(dayKey()) ?: return emptyList()
       (0 until tasks.length()).map {
         val t = tasks.getJSONObject(it)
         OpenTask(t.optString("text"), t.optString("importance", "normal"))

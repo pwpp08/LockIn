@@ -1,5 +1,5 @@
 import { useRef, useState, type ComponentRef } from 'react';
-import { Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
@@ -9,10 +9,11 @@ import { Colors, MaxContentWidth, Radius, Spacing, Type } from '@/constants/them
 import { PALETTE, colorKey, colorOf, useCategoryNames } from '@/features/notes/categories';
 import { MiniDial } from '@/features/notes/day-dial';
 import { dayItems, formatSpan, toArcs } from '@/features/notes/day-items';
-import { newBlock } from '@/features/notes/model';
+import { hasContent, newBlock, sortByTime } from '@/features/notes/model';
 import { NotesStore, getDayPage, useNotes } from '@/features/notes/store';
 import { backIsDoneThen } from '@/lib/back-is-done';
-import { formatLongDay, parseDayKey } from '@/lib/dates';
+import { addDays, dayKey, formatLongDay, parseDayKey } from '@/lib/dates';
+import { offerUndo } from '@/lib/undo';
 
 import { DayPickerSheet } from './day-picker';
 import { EventsStore, nextEventColor, useEvents, type CalendarEvent } from './events';
@@ -63,10 +64,11 @@ function SheetBody({ draft, onClose }: { draft: EventDraft; onClose(): void }) {
 
   const save = () => {
     if (isTask) {
-      const blocks = getDayPage(start)?.blocks.filter((b) => b.text.trim() !== '') ?? [];
+      // Pictures have no text of their own: hasContent keeps them.
+      const blocks = getDayPage(start)?.blocks.filter(hasContent) ?? [];
       // Made on the timeline: the task is planned into the times chosen there.
       const planned = draft.times ? { start: toMinutes(startTime), end: toMinutes(endsBeforeStart ? addMinutes(startTime, 60) : endTime) } : {};
-      NotesStore.setDayBlocks(start, [...blocks, newBlock('task', { text: title.trim() || 'Új feladat', color, ...planned })]);
+      NotesStore.setDayBlocks(start, sortByTime([...blocks, newBlock('task', { text: title.trim() || 'Új feladat', color, ...planned })]));
       onClose();
       return;
     }
@@ -95,12 +97,32 @@ function SheetBody({ draft, onClose }: { draft: EventDraft; onClose(): void }) {
     setPicking(null);
   };
 
+  const shownEnd = endsBeforeStart ? addMinutes(startTime, 60) : endTime;
+  const oneDay = isTask || start === end;
+
+  // On one day, moving the start takes the end with it, so the length stays.
+  const changeStart = (time: string) => {
+    if (oneDay) setEndTime(addMinutes(time, Math.max(15, toMinutes(shownEnd) - toMinutes(startTime))));
+    setStartTime(time);
+  };
+  // The end can't pass the start: an event stepped forward over midnight ends the next day.
+  const changeEnd = (time: string, direction: 1 | -1) => {
+    if (oneDay && time <= startTime) {
+      if (!isTask && direction > 0 && time < shownEnd) {
+        setEnd(dayKey(addDays(parseDayKey(end), 1)));
+        setEndTime(time);
+      } else setEndTime(addMinutes(startTime, 15));
+      return;
+    }
+    setEndTime(time);
+  };
+
   const categoryName = names[color]?.trim();
 
   return (
     <>
       <Pressable accessibilityLabel="Bezárás" style={styles.backdrop} onPress={onClose} />
-      <KeyboardAvoidingView behavior="padding" style={styles.avoider} pointerEvents="box-none">
+      <KeyboardAvoidingView behavior="padding" style={[styles.avoider, { paddingTop: insets.top }]} pointerEvents="box-none">
         <View style={[styles.sheet, { paddingBottom: insets.bottom + Spacing.md }]}>
           <View style={styles.inner}>
             <View style={styles.topRow}>
@@ -115,6 +137,7 @@ function SheetBody({ draft, onClose }: { draft: EventDraft; onClose(): void }) {
                   accessibilityRole="button"
                   onPress={() => {
                     EventsStore.remove(existing.id);
+                    offerUndo('Esemény törölve', () => EventsStore.restore(existing));
                     onClose();
                   }}
                   style={[styles.pill, styles.deletePill]}>
@@ -130,6 +153,8 @@ function SheetBody({ draft, onClose }: { draft: EventDraft; onClose(): void }) {
               </Pressable>
             </View>
 
+            {/* Scrolls when the keyboard leaves too little room; the buttons above stay put. */}
+            <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
             <TextInput
               value={title}
               onChangeText={setTitle}
@@ -190,7 +215,7 @@ function SheetBody({ draft, onClose }: { draft: EventDraft; onClose(): void }) {
                   onPressDay={() => setPicking('start')}
                   onPressTime={() => setEditingTime(editingTime === 'start' ? null : 'start')}
                 />
-                {editingTime === 'start' && <TimeStepper value={startTime} onChange={setStartTime} />}
+                {editingTime === 'start' && <TimeStepper value={startTime} onChange={changeStart} />}
                 <View style={styles.row}>
                   <AppText variant="small" color="inkMuted" style={styles.rowLabel}>
                     Vége
@@ -210,7 +235,7 @@ function SheetBody({ draft, onClose }: { draft: EventDraft; onClose(): void }) {
                     </AppText>
                   </Pressable>
                 </View>
-                {editingTime === 'end' && <TimeStepper value={endsBeforeStart ? addMinutes(startTime, 60) : endTime} onChange={setEndTime} />}
+                {editingTime === 'end' && <TimeStepper value={shownEnd} onChange={changeEnd} />}
                 <DurationRow day={start} startTime={startTime} endTime={endsBeforeStart ? addMinutes(startTime, 60) : endTime} color={color} onChange={setEndTime} />
               </>
             ) : isTask ? (
@@ -231,7 +256,7 @@ function SheetBody({ draft, onClose }: { draft: EventDraft; onClose(): void }) {
                   onPressDay={() => setPicking('start')}
                   onPressTime={() => setEditingTime(editingTime === 'start' ? null : 'start')}
                 />
-                {editingTime === 'start' && !allDay && <TimeStepper value={startTime} onChange={setStartTime} />}
+                {editingTime === 'start' && !allDay && <TimeStepper value={startTime} onChange={changeStart} />}
                 <DateRow
                   label="Vége"
                   day={end}
@@ -243,7 +268,7 @@ function SheetBody({ draft, onClose }: { draft: EventDraft; onClose(): void }) {
                     setEditingTime(editingTime === 'end' ? null : 'end');
                   }}
                 />
-                {editingTime === 'end' && !allDay && <TimeStepper value={endsBeforeStart ? addMinutes(startTime, 60) : endTime} onChange={setEndTime} />}
+                {editingTime === 'end' && !allDay && <TimeStepper value={shownEnd} onChange={changeEnd} />}
                 {!allDay && start === end && (
                   <DurationRow
                     day={start}
@@ -256,6 +281,7 @@ function SheetBody({ draft, onClose }: { draft: EventDraft; onClose(): void }) {
                 )}
               </>
             )}
+            </ScrollView>
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -310,9 +336,10 @@ function DateRow({
 }
 
 /** Hour and minute, each with − and +; minutes move in fives. */
-function TimeStepper({ value, onChange }: { value: string; onChange(time: string): void }) {
+function TimeStepper({ value, onChange }: { value: string; onChange(time: string, direction: 1 | -1): void }) {
   const [h, m] = value.split(':').map(Number);
-  const set = (hour: number, minute: number) => onChange(`${pad((hour + 24) % 24)}:${pad((minute + 60) % 60)}`);
+  const set = (hour: number, minute: number) =>
+    onChange(`${pad((hour + 24) % 24)}:${pad((minute + 60) % 60)}`, hour * 60 + minute > h * 60 + m ? 1 : -1);
   return (
     <View style={styles.stepper}>
       <Step label="Óra" value={pad(h)} onMinus={() => set(h - 1, m)} onPlus={() => set(h + 1, m)} />
@@ -429,6 +456,8 @@ function DurationSlider({ value, onChange }: { value: number; onChange(minutes: 
           spot.current = { x, width: Math.max(1, w) };
           pick(pageX);
         });
+        // Keeps the sheet's scroll view from taking the drag over.
+        return true;
       }}
       onResponderMove={(e) => pick(e.nativeEvent.pageX)}
       style={styles.slider}>
@@ -462,6 +491,8 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0, 0, 0, 0.55)' },
   avoider: { flex: 1, justifyContent: 'flex-end' },
+  scroll: { flexGrow: 0, flexShrink: 1 },
+  scrollContent: { gap: Spacing.md },
   sheet: {
     backgroundColor: Colors.surface,
     borderTopLeftRadius: Radius.card,
@@ -469,8 +500,9 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.md,
     paddingHorizontal: Spacing.md,
     alignItems: 'center',
+    flexShrink: 1,
   },
-  inner: { width: '100%', maxWidth: MaxContentWidth, gap: Spacing.md },
+  inner: { width: '100%', maxWidth: MaxContentWidth, gap: Spacing.md, flexShrink: 1 },
   topRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
   close: {
     width: 40,

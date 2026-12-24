@@ -44,7 +44,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return error ? translateAuthError(error.message) : null;
     },
     async signOut() {
-      await supabase?.auth.signOut();
+      // Only this device: the default would sign the other one out too.
+      await supabase?.auth.signOut({ scope: 'local' });
     },
   };
 

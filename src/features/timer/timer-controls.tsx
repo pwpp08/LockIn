@@ -4,10 +4,14 @@ import Svg, { Path, Rect } from 'react-native-svg';
 
 import { AppText } from '@/components/app-text';
 import { Colors, Spacing } from '@/constants/theme';
-import type { Run } from '@/features/timer/model';
+import { formatMinutes, remainingMs, type Run } from '@/features/timer/model';
 import type { TimerApi } from '@/features/timer/timer-store';
+import { confirmAction } from '@/lib/confirm';
 
 type Tone = 'light' | 'dark';
+
+/** Ending the chain with more than this still to go asks first. */
+const CONFIRM_END_MS = 2 * 60_000;
 
 /** +1 perc · pause/play · next. `dark` is for the full-screen night view. */
 export function TimerControls({ timer, run, tone = 'light' }: { timer: TimerApi; run: Run; tone?: Tone }) {
@@ -40,7 +44,17 @@ export function TimerControls({ timer, run, tone = 'light' }: { timer: TimerApi;
           )}
         </Svg>
       </Pressable>
-      <SideButton label={hasNext ? 'Következő' : 'Befejezés'} tone={tone} onPress={timer.skip}>
+      <SideButton
+        label={hasNext ? 'Következő' : 'Befejezés'}
+        tone={tone}
+        onPress={() => {
+          const left = remainingMs(run, Date.now());
+          if (hasNext || left < CONFIRM_END_MS) return timer.skip();
+          confirmAction('Befejezed most?', `Még ${formatMinutes(left / 60_000)} van hátra az utolsó körből.`, 'Befejezés', timer.skip, {
+            noLabel: 'Folytatom',
+            tone: 'accent',
+          });
+        }}>
         <Svg width={22} height={22} viewBox="0 0 22 22">
           <Path d="M4 4 L14 11 L4 18 Z" fill={sideIcon} />
           <Rect x={15} y={4} width={3.5} height={14} rx={1.5} fill={sideIcon} />

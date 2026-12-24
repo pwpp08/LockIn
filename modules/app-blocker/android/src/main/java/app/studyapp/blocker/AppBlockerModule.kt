@@ -204,13 +204,18 @@ class AppBlockerModule : Module() {
         try {
           val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
           val file = File(dir, "lockin-update.apk")
-          var conn = URL(url).openConnection() as HttpURLConnection
+          // Without limits a stalled network leaves "Letöltés…" on screen for ever.
+          fun open(address: String) = (URL(address).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000
+            readTimeout = 30_000
+          }
+          var conn = open(url)
           // GitHub answers with a redirect to its file storage.
           var hops = 0
           while (conn.responseCode in 300..399 && hops < 5) {
             val next = conn.getHeaderField("Location")
             conn.disconnect()
-            conn = URL(next).openConnection() as HttpURLConnection
+            conn = open(next)
             hops++
           }
           if (conn.responseCode != 200) throw Exception("HTTP ${conn.responseCode}")

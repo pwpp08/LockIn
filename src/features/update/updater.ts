@@ -153,8 +153,9 @@ export async function installRelease(release: Release) {
  */
 export async function autoCheck(): Promise<Release | null> {
   if (!AppBlocker || !auto || offer) return null;
-  // Mid-update (downloading, waiting for the install permission or the installer): leave it be.
-  if (state.kind === 'checking' || state.kind === 'downloading' || state.kind === 'permission' || state.kind === 'installing') return null;
+  // Mid-download: leave it be. A cancelled installer or permission screen reports nothing back,
+  // so those states must not stop later checks.
+  if (state.kind === 'checking' || state.kind === 'downloading') return null;
   const last = loadJson<number>(LAST_CHECK_KEY) ?? 0;
   if (Date.now() - last < AUTO_EVERY_MS) return null;
   const release = await checkForUpdate();
