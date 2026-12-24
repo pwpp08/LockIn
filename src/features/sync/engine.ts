@@ -100,6 +100,9 @@ async function syncItems<T>(store: ItemStore<T>, userId: string) {
     const merged = mergeDocs(mine, remote, base, store.rules, now);
     const encoded = store.encode(toList(merged, store.rules));
     if (!sameJson(encoded, stored ?? store.encode([]))) writeFromSync(store.key, encoded);
+    // The device now holds what was pulled. Remember that already: if the push below fails,
+    // those items must not look like new ones made here, or a delete made meanwhile comes back.
+    if (row) saveJson(baseKey, baseOf(remote, store.rules));
 
     if (row && sameJson(merged, remote)) {
       saveJson(baseKey, baseOf(merged, store.rules));

@@ -7,6 +7,7 @@ import { AppText } from '@/components/app-text';
 import { PillButton } from '@/components/pill-button';
 import { Screen } from '@/components/screen';
 import { Colors, Radius, Spacing } from '@/constants/theme';
+import { NextEvent, QuickStart } from '@/features/calendar/next-up';
 import { DayLines, DayStatus, TOOLBAR_SPACE, useDayEditor } from '@/features/notes/day-page';
 import { DayTimeline } from '@/features/notes/day-timeline';
 import { dayPage, dayStatuses, overdueTasks } from '@/features/notes/model';
@@ -93,7 +94,7 @@ export default function TodayScreen() {
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
               accessibilityLabel={formatLongDay(day)}
-              onPress={() => setSelected(key)}
+              onPress={() => setSelected(key === todayKey ? null : key)}
               style={[styles.day, active && styles.dayActive, !active && isSameDay(day, today) && styles.dayToday]}>
               <AppText variant="small" color={active ? 'onAccent' : 'inkMuted'}>
                 {isSameDay(day, today) ? 'Ma' : WEEKDAYS_SHORT[(day.getDay() + 6) % 7]}
@@ -116,8 +117,10 @@ export default function TodayScreen() {
       </View>
 
       {!editor.editing && <DayStatus notes={notes} day={selectedKey} isToday={isToday} />}
+      {!editor.editing && isToday && <NextEvent today={today} />}
 
       <DayLines editor={editor} hasLines={hasLines} />
+      {!editor.editing && isToday && <QuickStart />}
 
       {overdue.length > 0 && (
         <View style={styles.card}>

@@ -20,7 +20,7 @@ export function TimerFinished({ timer, result }: { timer: TimerApi; result: Fini
       <DomeCard mood="happy" accessory="partyhat" size={0.62}>
         <AppText variant="title">{minutes >= 1 ? `${formatMinutes(minutes)} tanulás` : 'Ez rövid volt'}</AppText>
         <AppText color="inkMuted">
-          {minutes >= 1 ? 'Ennyit tanultál ebben a sorozatban. Igyál egy pohár vizet.' : 'Semmi gond, a következő kör jobban megy majd.'}
+          {minutes >= 1 ? 'Ennyit tanultál ezekben a körökben. Igyál egy pohár vizet.' : 'Semmi gond, a következő kör jobban megy majd.'}
         </AppText>
         {todayMs >= 60_000 && (
           <AppText variant="small" color="inkMuted">
@@ -33,7 +33,7 @@ export function TimerFinished({ timer, result }: { timer: TimerApi; result: Fini
           label="Még egy kör ugyanígy"
           onPress={() => timer.start(result.segments)}
         />
-        <PillButton label="Új sorozat" kind="outline" onPress={timer.dismissFinished} />
+        <PillButton label="Új körök" kind="outline" onPress={timer.dismissFinished} />
         <PillButton label="Statisztika" kind="outline" onPress={() => router.push('/statisztika')} />
       </View>
     </>

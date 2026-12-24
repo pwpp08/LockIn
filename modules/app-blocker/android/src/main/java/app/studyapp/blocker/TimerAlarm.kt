@@ -70,6 +70,8 @@ internal object TimerAlert {
   private var ringtone: Ringtone? = null
   private var vibrator: Vibrator? = null
   private var finishing: Runnable? = null
+  /** Ends the alarm broadcast that is waiting for the sound to be over. */
+  private var waiting: (() -> Unit)? = null
 
   fun setSettings(context: Context, json: String) {
     context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply()
@@ -91,10 +93,8 @@ internal object TimerAlert {
     val (sound, vibrate) = choice(ctx, kind)
     if (vibrate != "off") vibrate(ctx, vibrate == "long")
     if (sound != "none") ring(ctx, sound == "alarm")
-    val end = Runnable {
-      stop()
-      onDone?.invoke()
-    }
+    waiting = onDone
+    val end = Runnable { stop() }
     finishing = end
     handler.postDelayed(end, if (sound == "alarm") ALARM_MS else CHIME_MS)
   }
@@ -109,6 +109,10 @@ internal object TimerAlert {
     ringtone = null
     vibrator?.cancel()
     vibrator = null
+    // Silenced early or rung out: either way the broadcast must be finished.
+    val done = waiting
+    waiting = null
+    done?.invoke()
   }
 
   private fun ring(ctx: Context, alarm: Boolean) {

@@ -13,7 +13,7 @@ import { EventSheet, type EventDraft } from '@/features/calendar/event-sheet';
 import { eventsOn, useEvents, type CalendarEvent } from '@/features/calendar/events';
 import { MonthGrid, dayMarks, monthCells, type DayRange } from '@/features/calendar/month-grid';
 import { PALETTE, colorOf, setCategoryName, useCategoryNames } from '@/features/notes/categories';
-import { dayPage, indentOf, isTask, moveGroup, normalizeIndents, toggleDone, type Block } from '@/features/notes/model';
+import { dayPage, indentOf, isTask, moveShown, toggleDone, type Block } from '@/features/notes/model';
 import { NotesStore, getDayPage, useNotes } from '@/features/notes/store';
 import { dayKey, formatLongDay, parseDayKey } from '@/lib/dates';
 import { useToday } from '@/lib/use-today';
@@ -53,11 +53,7 @@ export default function CalendarScreen() {
   /** The list shows only the tasks; text lines on the page keep their places. */
   const reorder = (from: number, to: number) => {
     const blocks = getDayPage(selected)?.blocks;
-    if (!blocks) return;
-    const visible = blocks.filter(hasText);
-    const moved = moveGroup(visible, from, to);
-    let k = 0;
-    NotesStore.setDayBlocks(selected, normalizeIndents(blocks.map((b) => (hasText(b) ? moved[k++] : b))));
+    if (blocks) NotesStore.setDayBlocks(selected, moveShown(blocks, hasText, from, to));
   };
 
   const dropOnDay = (index: number, cell: number) => {

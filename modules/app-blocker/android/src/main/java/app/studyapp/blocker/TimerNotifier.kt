@@ -33,7 +33,7 @@ internal object TimerNotifier {
     val time = SimpleDateFormat("H:mm", Locale.US)
     val text = buildString {
       append(if (snap.paused) "Szünetel · " else "Vége ${time.format(Date(snap.endsAt))}-kor · ")
-      append(if (snap.nextName != null) "utána ${snap.nextName} ${snap.nextMinutes}p" else "utolsó kör")
+      append(if (snap.nextName != null) "utána ${snap.nextName} ${snap.nextMinutes} p" else "utolsó kör")
     }
     val open = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let {
       PendingIntent.getActivity(ctx, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -42,7 +42,7 @@ internal object TimerNotifier {
       .setSmallIcon(R.drawable.lockin_status)
       .setContentTitle(if (snap.paused) "${snap.name} · ${TimerState.formatClock(snap.remainingMs)}" else snap.name)
       .setContentText(text)
-      .setSubText("${snap.index + 1}. kör a ${snap.count}-ból")
+      .setSubText("${snap.index + 1} / ${snap.count}. kör")
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setCategory(Notification.CATEGORY_STOPWATCH)

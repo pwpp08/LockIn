@@ -71,7 +71,7 @@ type Props = {
   onRangeEnd?(range: DayRange): void;
 };
 
-const CELL_TOP = 58;
+const CELL_TOP = 52;
 const BAR_HEIGHT = 16;
 const BAR_STEP = BAR_HEIGHT + 3;
 /** Lines of bars a week shows; more events on a day show as "+n". */
@@ -218,8 +218,8 @@ function EventBar({ bar, top }: { bar: WeekBar; top: number }) {
           top,
           left: `${(bar.startCol / 7) * 100}%`,
           width: `${(columns / 7) * 100}%`,
-          paddingLeft: bar.continuesLeft ? 0 : 2,
-          paddingRight: bar.continuesRight ? 0 : 2,
+          paddingLeft: bar.continuesLeft ? 0 : 1,
+          paddingRight: bar.continuesRight ? 0 : 1,
         },
       ]}>
       <View
@@ -229,7 +229,8 @@ function EventBar({ bar, top }: { bar: WeekBar; top: number }) {
           bar.continuesLeft && styles.flatLeft,
           bar.continuesRight && styles.flatRight,
         ]}>
-        <AppText numberOfLines={1} style={styles.barText}>
+        {/* Cut off, not "…": on a one-day bar the dots take the room of two letters. */}
+        <AppText numberOfLines={1} ellipsizeMode="clip" style={styles.barText}>
           {bar.event.title.trim() || 'Névtelen'}
         </AppText>
       </View>
@@ -240,15 +241,20 @@ function EventBar({ bar, top }: { bar: WeekBar; top: number }) {
 /** On days with more events than fit, the last line says how many are hidden. */
 function Overflow({ bars, top }: { bars: WeekBar[]; top: number }) {
   const hidden = Array(7).fill(0) as number[];
+  /** Days with a bar below the last line, which is never drawn. */
+  const deep = Array(7).fill(false) as boolean[];
   for (const bar of bars) {
     if (bar.lane < MAX_LANES - 1) continue;
-    for (let c = bar.startCol; c <= bar.endCol; c++) hidden[c]++;
+    for (let c = bar.startCol; c <= bar.endCol; c++) {
+      hidden[c]++;
+      if (bar.lane >= MAX_LANES) deep[c] = true;
+    }
   }
   // A day whose last line holds a single event keeps the bar; only more than one becomes "+n".
   return (
     <>
       {hidden.map((n, c) =>
-        n > 1 ? (
+        n > 1 || deep[c] ? (
           <View key={c} pointerEvents="none" style={[styles.bar, styles.more, { top, left: `${(c / 7) * 100}%`, width: `${100 / 7}%` }]}>
             <AppText style={styles.moreText}>+{n}</AppText>
           </View>

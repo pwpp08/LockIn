@@ -78,13 +78,22 @@ export const EventsStore = {
   remove(id: string) {
     commit(events.filter((e) => e.id !== id));
   },
+  /** Brings a just-deleted event back. */
+  restore(event: CalendarEvent) {
+    if (!events.some((e) => e.id === event.id)) commit([...events, event]);
+  },
 };
 
 /** Events on `day`, all-day first, then by start time. */
 export function eventsOn(all: CalendarEvent[], day: string): CalendarEvent[] {
   return all
     .filter((e) => e.start <= day && day <= e.end)
-    .sort((a, b) => Number(b.allDay) - Number(a.allDay) || (a.startTime ?? '').localeCompare(b.startTime ?? '') || a.createdAt - b.createdAt);
+    .sort((a, b) => Number(b.allDay) - Number(a.allDay) || startOn(a, day).localeCompare(startOn(b, day)) || a.createdAt - b.createdAt);
+}
+
+/** When it starts as seen from `day`: one that began earlier is already on at midnight. */
+function startOn(e: CalendarEvent, day: string): string {
+  return e.start < day ? '00:00' : (e.startTime ?? '');
 }
 
 /** One event's piece in one week row: columns [startCol, endCol] and its lane (line) in that week. */

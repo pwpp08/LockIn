@@ -29,6 +29,12 @@ export function DayPickerSheet({
   const today = useToday();
   const notes = useNotes();
   const [month, setMonth] = useState(() => (current ? parseDayKey(current) : today));
+  // Each opening starts on the month of the current day, not the one last browsed.
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) setMonth(current ? parseDayKey(current) : today);
+  }
 
   const nextMonday = addDays(today, 7 - ((today.getDay() + 6) % 7));
   const quick = [

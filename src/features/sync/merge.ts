@@ -41,7 +41,7 @@ export type ItemRules<T> = {
 };
 
 /** Tombstones are forgotten after this long. */
-const DEAD_TTL = 90 * 86_400_000;
+const DEAD_TTL = 365 * 86_400_000;
 
 /** FNV-1a, 32 bit, plus the length: only used to notice changes. */
 export function hash(text: string): string {
@@ -69,18 +69,22 @@ export function localDoc<T>(list: T[], rules: ItemRules<T>, base: Base, now: num
   for (const item of list) {
     const id = rules.idOf(item);
     const seen = base.items[id];
-    items[id] = { v: item, t: seen && seen.h === hashOf(item) ? seen.t : now };
+    // A change is always later than the version it was made on, also with a slow clock.
+    items[id] = { v: item, t: seen && seen.h === hashOf(item) ? seen.t : Math.max(now, (seen?.t ?? 0) + 1) };
   }
   const dead = { ...base.dead };
-  for (const id of Object.keys(base.items)) if (!(id in items)) dead[id] = now;
+  for (const [id, seen] of Object.entries(base.items)) if (!(id in items)) dead[id] = Math.max(now, seen.t + 1);
   const ids = Object.keys(items).length === list.length ? list.map(rules.idOf) : [...new Set(list.map(rules.idOf))];
   const orderHash = hash(ids.join(','));
-  return { items, dead, order: { ids, t: base.order.h === orderHash ? base.order.t : now } };
+  return { items, dead, order: { ids, t: base.order.h === orderHash ? base.order.t : Math.max(now, base.order.t + 1) } };
 }
 
 export function mergeDocs<T>(local: ItemDoc<T>, remote: ItemDoc<T>, base: Base, rules: ItemRules<T>, now: number): ItemDoc<T> {
   const dead: Record<string, number> = { ...remote.dead };
   for (const [id, t] of Object.entries(local.dead)) dead[id] = Math.max(dead[id] ?? 0, t);
+
+  // A device that has never synced: its defaults must not overwrite what is already saved.
+  const first = base.order.t === 0 && Object.keys(base.items).length === 0 && Object.keys(remote.items).length > 0;
 
   const items: Record<string, Entry<T>> = {};
   for (const id of new Set([...Object.keys(local.items), ...Object.keys(remote.items)])) {
@@ -89,6 +93,7 @@ export function mergeDocs<T>(local: ItemDoc<T>, remote: ItemDoc<T>, base: Base, 
     let pick: Entry<T>;
     if (!a || !b) pick = a ?? b;
     else if (hashOf(a.v) === hashOf(b.v)) pick = { v: a.v, t: Math.max(a.t, b.t) };
+    else if (first && !rules.mergeBoth) pick = b;
     else {
       const since = base.items[id]?.t ?? 0;
       if (rules.mergeBoth && a.t > since && b.t > since) {
@@ -103,9 +108,12 @@ export function mergeDocs<T>(local: ItemDoc<T>, remote: ItemDoc<T>, base: Base, 
   }
   for (const [id, t] of Object.entries(dead)) if (now - t > DEAD_TTL) delete dead[id];
 
-  const order = local.order.t >= remote.order.t ? local.order : remote.order;
+  // On a tie the saved order wins, so both devices settle on the same one.
+  const order = !first && local.order.t > remote.order.t ? local.order : remote.order;
   const doc: ItemDoc<T> = { items, dead, order: { ids: order.ids.filter((id) => id in items), t: order.t } };
   rules.normalize?.(doc);
+  // Spell out where the unplaced items go, or two devices keep disagreeing and push for ever.
+  doc.order.ids = toList(doc, rules).map(rules.idOf);
   return doc;
 }
 

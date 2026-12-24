@@ -83,6 +83,9 @@ const styles = StyleSheet.create({
     bottom: 0,
     alignItems: 'center',
     paddingHorizontal: Spacing.md,
+    // Solid behind the pill, so half a button never pokes out under it.
+    paddingTop: Spacing.sm,
+    backgroundColor: Colors.bg,
   },
   bar: {
     flexDirection: 'row',

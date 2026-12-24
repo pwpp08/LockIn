@@ -138,20 +138,26 @@ export function toggleDone(blocks: Block[], id: string): Block[] {
  * headings stay where they are. Only the view changes, never the stored order.
  */
 export function sortByImportance(blocks: Block[]): Block[] {
+  return sortGroups(blocks, (groups) => [...groups].sort((a, b) => IMPORTANCE_RANK[a[0].importance] - IMPORTANCE_RANK[b[0].importance]));
+}
+
+/** Reorders each run of consecutive tasks; a task's subtasks travel with it. */
+function sortGroups(blocks: Block[], order: (groups: Block[][]) => Block[][]): Block[] {
   const out: Block[] = [];
-  let run: Block[] = [];
-  const flush = () => {
-    out.push(...[...run].sort((a, b) => IMPORTANCE_RANK[a.importance] - IMPORTANCE_RANK[b.importance]));
-    run = [];
-  };
-  for (const block of blocks) {
-    if (isTask(block)) run.push(block);
-    else {
-      flush();
-      out.push(block);
+  let i = 0;
+  while (i < blocks.length) {
+    if (!isTask(blocks[i])) {
+      out.push(blocks[i++]);
+      continue;
     }
+    const groups: Block[][] = [];
+    while (i < blocks.length && isTask(blocks[i])) {
+      const [start, end] = groupRange(blocks, i);
+      groups.push(blocks.slice(start, end));
+      i = end;
+    }
+    out.push(...order(groups).flat());
   }
-  flush();
   return out;
 }
 
@@ -177,24 +183,25 @@ export function formatTimeRange(block: Pick<Block, 'start' | 'end'>): string {
  * in their old order. Notes between lists stay where they are.
  */
 export function sortByTime(blocks: Block[]): Block[] {
-  const out: Block[] = [];
-  let i = 0;
-  while (i < blocks.length) {
-    if (!isTask(blocks[i])) {
-      out.push(blocks[i++]);
-      continue;
-    }
-    const groups: Block[][] = [];
-    while (i < blocks.length && isTask(blocks[i])) {
-      const [start, end] = groupRange(blocks, i);
-      groups.push(blocks.slice(start, end));
-      i = end;
-    }
+  const sorted = sortGroups(blocks, (groups) => {
     const timed = groups.filter((g) => isTimed(g[0])).sort((a, b) => (a[0].start ?? 0) - (b[0].start ?? 0));
-    const rest = groups.filter((g) => !isTimed(g[0]));
-    out.push(...timed.flat(), ...rest.flat());
-  }
-  return normalizeIndents(out);
+    return [...timed, ...groups.filter((g) => !isTimed(g[0]))];
+  });
+  return normalizeIndents(sorted);
+}
+
+/**
+ * Moves the `from`-th line that `shown` accepts to the `to`-th place among those
+ * lines, working on the whole page so hidden lines keep their places and a task
+ * keeps its subtasks.
+ */
+export function moveShown(blocks: Block[], shown: (block: Block) => boolean, from: number, to: number): Block[] {
+  const visible = blocks.filter(shown);
+  if (!visible[from] || !visible[to] || from === to) return blocks;
+  const source = blocks.indexOf(visible[from]);
+  const target = blocks.indexOf(visible[to]);
+  // moveGroup lands after the target line going down, and before it going up.
+  return moveGroup(blocks, source, target);
 }
 
 const hasText = (block: Block) => block.text.trim() !== '';

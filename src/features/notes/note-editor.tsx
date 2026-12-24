@@ -1,17 +1,18 @@
 import { router } from 'expo-router';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Keyboard, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Keyboard, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { KeyboardAwareScrollView, useKeyboardState } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 
 import { AppText } from '@/components/app-text';
 import { Colors, MaxContentWidth, Radius, Spacing, TabBarSpace, Type } from '@/constants/theme';
+import { Dock } from '@/components/dock';
 import { closeSwipedRowOutside } from '@/components/swipe-to-delete';
 import { confirmAction } from '@/lib/confirm';
 import { useCenteredBottomOffset } from '@/lib/keyboard';
 
-import { TOOLBAR_SPACE, useBlockEditor } from './block-editor';
+import { TOOLBAR_SPACE, WEB_GROW, useBlockEditor } from './block-editor';
 import { CAN_USE_CAMERA, pickImage, type ImageSource } from './images';
 import { noteProgress, type Note } from './model';
 import { NotesStore, getNote, useNote } from './store';
@@ -47,6 +48,7 @@ function Editor({ note, focusTitle, embedded, onClose }: { note: Note; focusTitl
   const insets = useSafeAreaInsets();
   const [sorted, setSorted] = useState(false);
   const progress = noteProgress(note);
+  const mixed = new Set(note.blocks.filter((b) => b.type === 'task').map((b) => b.importance)).size > 1;
   const editor = useBlockEditor({
     blocks: note.blocks,
     read: () => getNote(note.id)?.blocks ?? [],
@@ -96,15 +98,17 @@ function Editor({ note, focusTitle, embedded, onClose }: { note: Note; focusTitl
           </IconButton>
         )}
         <View style={styles.flex} />
-        <Pressable
-          accessibilityRole="switch"
-          accessibilityState={{ checked: sorted }}
-          onPress={() => setSorted(!sorted)}
-          style={[styles.sortToggle, sorted && styles.sortToggleOn]}>
-          <AppText variant="small" color={sorted ? 'onAccent' : 'ink'}>
-            Fontosság szerint
-          </AppText>
-        </Pressable>
+        {(mixed || sorted) && (
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityState={{ checked: sorted }}
+            onPress={() => setSorted(!sorted)}
+            style={[styles.sortToggle, sorted && styles.sortToggleOn]}>
+            <AppText variant="small" color={sorted ? 'onAccent' : 'ink'}>
+              Rendezés: fontosság
+            </AppText>
+          </Pressable>
+        )}
         <IconButton label="Jegyzet törlése" onPress={remove}>
           <Path
             d="M5 7 H19 M10 7 V5 H14 V7 M7 7 L8 19 H16 L17 7"
@@ -131,7 +135,13 @@ function Editor({ note, focusTitle, embedded, onClose }: { note: Note; focusTitl
           multiline
           submitBehavior="submit"
           onSubmitEditing={() => editor.append(note.blocks.at(-1)?.type === 'task' ? 'task' : 'text')}
-          style={[Type.title, styles.title]}
+          // The browser doesn't honour submitBehavior on a multiline field: Enter would break the title.
+          onKeyPress={(e) => {
+            if (Platform.OS !== 'web' || e.nativeEvent.key !== 'Enter') return;
+            e.preventDefault();
+            editor.append(note.blocks.at(-1)?.type === 'task' ? 'task' : 'text');
+          }}
+          style={[Type.title, styles.title, WEB_GROW]}
         />
         {progress.total > 0 && (
           <AppText variant="small" color="inkMuted">
@@ -154,6 +164,8 @@ function Editor({ note, focusTitle, embedded, onClose }: { note: Note; focusTitl
           style={styles.tail}
         />
       </KeyboardAwareScrollView>
+      {/* Beside the list (two panes) the screen around it already has one. */}
+      {!embedded && <Dock bottom={insets.bottom + Spacing.md} />}
 
       {editor.overlay}
     </View>

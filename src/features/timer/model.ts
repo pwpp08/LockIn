@@ -6,6 +6,8 @@ export type Segment = {
   minutes: number;
   /** Her own name for the block ("Matek"); empty means the kind's name. */
   name?: string;
+  /** Minutes added with "+1 perc" while it ran (already counted in `minutes`). */
+  extra?: number;
 };
 
 /** A saved chain she can start again, e.g. "Hétköznap délután". */
@@ -18,7 +20,7 @@ export type Template = { id: string; name: string; segments: Segment[] };
 export type Run = {
   segments: Segment[];
   index: number;
-  /** When the current segment started, shifted forward by pauses and +1 minute. */
+  /** When the current segment started, shifted forward by pauses. */
   segmentStartedAt: number;
   pausedAt: number | null;
   studiedMs: number;
@@ -60,8 +62,20 @@ export function remainingMs(run: Run, now: number): number {
   return Math.max(0, segmentMs(current(run)) - (at - run.segmentStartedAt));
 }
 
-/** Moves past every segment that has already ended (several, if the app was closed). */
-export function settle(run: Run, now: number): { run: Run; advanced: number; finished: Finished | null } {
+/** The chain as it was built: without the minutes added while it ran. */
+export function asBuilt(segments: Segment[]): Segment[] {
+  return segments.map(({ extra, ...s }) => (extra ? { ...s, minutes: s.minutes - extra } : s));
+}
+
+/**
+ * Moves past every segment that has already ended (several, if the app was closed).
+ * `onSegmentEnd` hears each one with the study total at that moment and when it ended.
+ */
+export function settle(
+  run: Run,
+  now: number,
+  onSegmentEnd?: (studiedMs: number, endedAt: number) => void,
+): { run: Run; advanced: number; finished: Finished | null } {
   if (run.pausedAt !== null) return { run, advanced: 0, finished: null };
   let next = run;
   let advanced = 0;
@@ -74,8 +88,9 @@ export function settle(run: Run, now: number): { run: Run; advanced: number; fin
       studiedMs: next.studiedMs + (seg.kind === 'study' ? segmentMs(seg) : 0),
     };
     advanced += 1;
+    onSegmentEnd?.(next.studiedMs, next.segmentStartedAt);
   }
-  const finished = next.index >= next.segments.length ? { studiedMs: next.studiedMs, segments: next.segments } : null;
+  const finished = next.index >= next.segments.length ? { studiedMs: next.studiedMs, segments: asBuilt(next.segments) } : null;
   return { run: next, advanced, finished };
 }
 
@@ -89,7 +104,8 @@ export function resume(run: Run, now: number): Run {
 }
 
 export function addMinute(run: Run): Run {
-  return { ...run, segmentStartedAt: run.segmentStartedAt + 60_000 };
+  const segments = run.segments.map((s, i) => (i === run.index ? { ...s, minutes: s.minutes + 1, extra: (s.extra ?? 0) + 1 } : s));
+  return { ...run, segments };
 }
 
 /** Ends the current segment now; the time already spent on a study segment still counts. */
@@ -99,7 +115,7 @@ export function skip(run: Run, now: number): { run: Run; finished: Finished | nu
   const studiedMs = run.studiedMs + (seg.kind === 'study' ? spent : 0);
   const next: Run = { ...run, index: run.index + 1, segmentStartedAt: now, pausedAt: null, studiedMs };
   return next.index >= next.segments.length
-    ? { run: next, finished: { studiedMs, segments: run.segments } }
+    ? { run: next, finished: { studiedMs, segments: asBuilt(run.segments) } }
     : { run: next, finished: null };
 }
 
@@ -113,7 +129,7 @@ export function studiedSoFar(run: Run, now: number): number {
 export function stop(run: Run, now: number): Finished {
   const seg = current(run);
   const spent = segmentMs(seg) - remainingMs(run, now);
-  return { studiedMs: run.studiedMs + (seg.kind === 'study' ? spent : 0), segments: run.segments };
+  return { studiedMs: run.studiedMs + (seg.kind === 'study' ? spent : 0), segments: asBuilt(run.segments) };
 }
 
 /** "45:00", "1:59:59". Rounds up so the clock shows 0:00 only at the very end. */
@@ -126,13 +142,13 @@ export function formatClock(ms: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
-/** "45p", "2ó", "2ó 55p". */
+/** "45 p", "2 ó", "2 ó 55 p". */
 export function formatMinutes(minutes: number): string {
   const rounded = Math.round(minutes);
   const h = Math.floor(rounded / 60);
   const m = rounded % 60;
-  if (h === 0) return `${m}p`;
-  return m ? `${h}ó ${m}p` : `${h}ó`;
+  if (h === 0) return `${m} p`;
+  return m ? `${h} ó ${m} p` : `${h} ó`;
 }
 
 /** "14:05" */

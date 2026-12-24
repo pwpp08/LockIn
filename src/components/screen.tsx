@@ -3,6 +3,7 @@ import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { KeyboardAwareScrollView, useKeyboardState } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { DOCK_SPACE, Dock } from '@/components/dock';
 import { closeSwipedRowOutside } from '@/components/swipe-to-delete';
 import { Colors, MaxContentWidth, Spacing, TabBarSpace } from '@/constants/theme';
 import { useCenteredBottomOffset } from '@/lib/keyboard';
@@ -13,6 +14,8 @@ type Props = {
   withTabBar?: boolean;
   /** Stretch the content to the screen height, so a flex child can take the spare space. */
   fill?: boolean;
+  /** A button pinned just above the tab bar (see Dock). */
+  dock?: ReactNode;
   /** Drawn over the scroll view, e.g. a toolbar that rides on the keyboard. */
   overlay?: ReactNode;
   /** Height of a bar riding on the keyboard (that toolbar); the focused line is centred above it. */
@@ -23,11 +26,11 @@ type Props = {
 // and the browser handles the on-screen keyboard there anyway.
 const Scroller = (Platform.OS === 'web' ? ScrollView : KeyboardAwareScrollView) as typeof KeyboardAwareScrollView;
 
-export function Screen({ children, withTabBar = true, fill = false, overlay, keyboardOffset = 0 }: Props) {
+export function Screen({ children, withTabBar = true, fill = false, dock, overlay, keyboardOffset = 0 }: Props) {
   const insets = useSafeAreaInsets();
   const bottomOffset = useCenteredBottomOffset(keyboardOffset);
   const typing = useKeyboardState((state) => state.isVisible);
-  const restPadding = (withTabBar ? TabBarSpace : 0) + insets.bottom + Spacing.lg;
+  const restPadding = (withTabBar ? TabBarSpace + DOCK_SPACE : 0) + insets.bottom + Spacing.lg;
   return (
     <View
       style={styles.root}
@@ -51,6 +54,10 @@ export function Screen({ children, withTabBar = true, fill = false, overlay, key
       </Scroller>
       {/* Content scrolls under a solid strip, never under the clock and battery icons. */}
       <View pointerEvents="none" style={[styles.statusBar, { height: insets.top }]} />
+      {/* Above the tab bar (60 high, its own bottom padding under it). */}
+      <Dock bottom={withTabBar ? Math.max(insets.bottom, Spacing.md) + 72 : insets.bottom + Spacing.md} timerPill={withTabBar}>
+        {dock}
+      </Dock>
       {overlay}
     </View>
   );
